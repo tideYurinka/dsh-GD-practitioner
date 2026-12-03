@@ -1,0 +1,3637 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PROTOTYPE · Scenario Drill 交互状态机与防跳动布局原型</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg-app: #f7f8fa;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f1f3f6;
+    --bg-card-inner: #fcfcfd;
+    --bg-hover: #eaeef4;
+    --bg-drawer: #f8fafc;
+    --bg-composer: #f1f5f9;
+    --border: #e2e6ee;
+    --border-strong: #cdd4e0;
+    --text-primary: #181c25;
+    --text-secondary: #535c6e;
+    --text-muted: #7c8698;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --accent-msg-border: #dbeafe;
+    --green: #16a34a;
+    --green-soft: #ecfdf5;
+    --green-border: #bbf7d0;
+    --green-text: #15803d;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --amber-border: #fde68a;
+    --amber-text: #b45309;
+    --red: #dc2626;
+    --red-soft: #fef2f2;
+    --red-border: #fecaca;
+    --red-text: #b91c1c;
+    --red-banner-text: #991b1b;
+    --btn-disabled: #94a3b8;
+    --hover-tint: rgba(37, 99, 235, 0.06);
+    --row-hover: rgba(0, 0, 0, 0.04);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
+    --shadow-accent: 0 2px 10px rgba(37, 99, 235, 0.28);
+    --focus-ring: rgba(37, 99, 235, 0.16);
+    --toast-bg: #1f2937;
+    --toast-text: #f9fafb;
+    --backdrop: rgba(15, 23, 42, 0.4);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg-app: #1c1f24;
+      --bg-surface: #22262c;
+      --bg-subtle: #292e36;
+      --bg-card-inner: #262b32;
+      --bg-hover: #313742;
+      --bg-drawer: #191c21;
+      --bg-composer: #191c21;
+      --border: #323842;
+      --border-strong: #414854;
+      --text-primary: #cfd6e0;
+      --text-secondary: #95a0b0;
+      --text-muted: #6e7888;
+      --accent: #5c8df6;
+      --accent-hover: #4a7ce8;
+      --accent-soft: rgba(92, 141, 246, 0.13);
+      --accent-border: rgba(92, 141, 246, 0.30);
+      --accent-msg-border: rgba(92, 141, 246, 0.26);
+      --green: #4caf7d;
+      --green-soft: rgba(76, 175, 125, 0.12);
+      --green-border: rgba(76, 175, 125, 0.28);
+      --green-text: #7fd1a5;
+      --amber: #d99b43;
+      --amber-soft: rgba(217, 155, 67, 0.12);
+      --amber-border: rgba(217, 155, 67, 0.28);
+      --amber-text: #e5b773;
+      --red: #d96b6b;
+      --red-soft: rgba(217, 107, 107, 0.13);
+      --red-border: rgba(217, 107, 107, 0.30);
+      --red-text: #e69999;
+      --red-banner-text: #efb0b0;
+      --btn-disabled: #495261;
+      --hover-tint: rgba(92, 141, 246, 0.09);
+      --row-hover: rgba(255, 255, 255, 0.04);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+      --shadow-accent: 0 2px 10px rgba(74, 124, 232, 0.26);
+      --focus-ring: rgba(92, 141, 246, 0.22);
+      --toast-bg: #2e3440;
+      --toast-text: #dde3ec;
+      --backdrop: rgba(10, 12, 16, 0.54);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-app: #1c1f24;
+    --bg-surface: #22262c;
+    --bg-subtle: #292e36;
+    --bg-card-inner: #262b32;
+    --bg-hover: #313742;
+    --bg-drawer: #191c21;
+    --bg-composer: #191c21;
+    --border: #323842;
+    --border-strong: #414854;
+    --text-primary: #cfd6e0;
+    --text-secondary: #95a0b0;
+    --text-muted: #6e7888;
+    --accent: #5c8df6;
+    --accent-hover: #4a7ce8;
+    --accent-soft: rgba(92, 141, 246, 0.13);
+    --accent-border: rgba(92, 141, 246, 0.30);
+    --accent-msg-border: rgba(92, 141, 246, 0.26);
+    --green: #4caf7d;
+    --green-soft: rgba(76, 175, 125, 0.12);
+    --green-border: rgba(76, 175, 125, 0.28);
+    --green-text: #7fd1a5;
+    --amber: #d99b43;
+    --amber-soft: rgba(217, 155, 67, 0.12);
+    --amber-border: rgba(217, 155, 67, 0.28);
+    --amber-text: #e5b773;
+    --red: #d96b6b;
+    --red-soft: rgba(217, 107, 107, 0.13);
+    --red-border: rgba(217, 107, 107, 0.30);
+    --red-text: #e69999;
+    --red-banner-text: #efb0b0;
+    --btn-disabled: #495261;
+    --hover-tint: rgba(92, 141, 246, 0.09);
+    --row-hover: rgba(255, 255, 255, 0.04);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-accent: 0 2px 10px rgba(74, 124, 232, 0.26);
+    --focus-ring: rgba(92, 141, 246, 0.22);
+    --toast-bg: #2e3440;
+    --toast-text: #dde3ec;
+    --backdrop: rgba(10, 12, 16, 0.54);
+  }
+
+  * {
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    font-family: var(--sans);
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-size: 15px;
+    line-height: 1.55;
+  }
+
+  /* Outer prototype shell: top prototype bar + simulated DSH viewport + simulated host composer */
+  .proto-shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  /* Prototype Banner & Telemetry */
+  .proto-topbar {
+    flex: 0 0 auto;
+    background: #111827;
+    color: #e5e7eb;
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    border-bottom: 1px solid #374151;
+  }
+  .proto-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .proto-pill {
+    background: #f59e0b;
+    color: #111827;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+  }
+  .proto-question {
+    color: #d1d5db;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .proto-telemetry {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .tele-chip {
+    background: #1f2937;
+    border: 1px solid #374151;
+    padding: 2px 8px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tele-chip.ok { border-color: #16a34a; color: #86efac; }
+  .tele-chip.err { border-color: #ef4444; color: #fca5a5; }
+  .tele-btn {
+    background: #2563eb;
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .tele-btn:hover { background: #1d4ed8; }
+  .tele-btn.ghost {
+    background: #1f2937;
+    border: 1px solid #4b5563;
+    color: #e5e7eb;
+  }
+  .tele-btn.ghost:hover { background: #374151; }
+
+  /* Collapsible Walkthrough & State Inspector Drawer (above DSH viewport) */
+  .proto-drawer {
+    flex: 0 0 auto;
+    background: var(--bg-drawer);
+    border-bottom: 1px solid var(--border-strong);
+    padding: 10px 14px;
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    gap: 14px;
+    max-height: 215px;
+    overflow: hidden;
+  }
+  .proto-drawer.hidden { display: none; }
+  .drawer-col {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .drawer-tabs {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .drawer-tab {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .drawer-tab.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  .walkthrough-desc {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    margin: 0 0 6px 0;
+  }
+  .walkthrough-steps {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    overflow-y: auto;
+  }
+  .wt-step-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .wt-step-btn.current {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .wt-step-btn.done {
+    border-color: var(--green-border);
+    background: var(--green-soft);
+    color: var(--green-text);
+  }
+  .inspector-box {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .inspector-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px 10px;
+  }
+  .insp-kv { display: flex; flex-direction: column; }
+  .insp-k { font-size: 10px; color: var(--text-muted); text-transform: uppercase; }
+  .insp-v { font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--text-primary); }
+  .event-log {
+    border-top: 1px dashed var(--border);
+    padding-top: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    max-height: 70px;
+    overflow-y: auto;
+  }
+  .event-log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Simulated DSH Top Conversation View Tabs */
+  .dsh-tabbar {
+    flex: 0 0 38px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dsh-tabs-left {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 100%;
+  }
+  .dsh-tab {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    font-size: 13.5px;
+    color: var(--text-secondary);
+    border-bottom: 2px solid transparent;
+    cursor: default;
+  }
+  .dsh-tab.active {
+    color: var(--text-primary);
+    font-weight: 600;
+    border-bottom-color: var(--accent);
+  }
+  .dsh-mode-switch {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .mode-seg {
+    display: inline-flex;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+  }
+  .mode-seg button {
+    border: none;
+    background: transparent;
+    padding: 2px 9px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    cursor: pointer;
+    color: var(--text-secondary);
+  }
+  .mode-seg button.active {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  .mode-seg button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Main DSH conversation.view Workspace (fixed height, zero outer scroll) */
+  .dsh-workspace {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+    background: var(--bg-app);
+  }
+
+  /* LEFT SIDEBAR: Scenario Deck Tree */
+  .sidebar {
+    flex: 0 0 328px;
+    width: 328px;
+    background: var(--bg-surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sidebar-header {
+    flex: 0 0 auto;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .deck-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .deck-title {
+    font-weight: 600;
+    font-size: 14.5px;
+    color: var(--text-primary);
+  }
+  .deck-lang-badge {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  /* 3-metric compact overview strip */
+  .overview-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .metric-card {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+  }
+  .metric-label {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.2;
+  }
+  .metric-val {
+    font-family: var(--mono);
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-top: 2px;
+  }
+  .metric-val.green { color: var(--green); }
+  .metric-val.amber { color: var(--amber); }
+
+  .sidebar-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .sidebar-controls select {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+  }
+  .hide-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    user-select: none;
+  }
+
+  .tree-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 10px;
+  }
+  .stage-group { margin-bottom: 12px; }
+  .stage-heading {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 4px 6px;
+  }
+  .card-node {
+    border: 1px solid transparent;
+    border-radius: 7px;
+    margin-bottom: 4px;
+    transition: background 0.1s;
+  }
+  .card-node.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+  }
+  .card-row {
+    padding: 8px 9px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    border-radius: 7px;
+  }
+  .card-row:hover { background: var(--hover-tint); }
+  .card-row-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .card-title-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    min-width: 0;
+  }
+  .score-pie {
+    flex: 0 0 16px;
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+  }
+  .card-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.35;
+  }
+  .card-stars {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--amber);
+    flex-shrink: 0;
+  }
+  .card-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-family: var(--mono);
+  }
+  .card-meta .badge-done {
+    color: var(--green);
+    font-weight: 600;
+  }
+  .card-meta .badge-new {
+    color: var(--accent);
+  }
+  .attempts-list {
+    padding: 0 8px 6px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .attempt-row {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-secondary);
+    padding: 4px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 1px solid transparent;
+  }
+  .attempt-row:hover { background: var(--row-hover); }
+  .attempt-row.selected {
+    background: var(--bg-surface);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .attempt-row.eval-running { color: var(--accent); }
+  .attempt-row.eval-failed { color: var(--red); }
+
+  /* RIGHT MAIN DRILL PANE: 3-Zone Zero-Drift Layout */
+  .drill-pane {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    outline: none;
+    position: relative;
+  }
+
+  /* ZONE 1: Fixed Top Heads-Up Timer Strip (Centered Timer) */
+  .zone-top {
+    flex: 0 0 68px;
+    height: 68px;
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 22px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 14px;
+  }
+  .top-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .top-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .main-timer {
+    font-family: var(--mono);
+    font-size: 32px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    min-width: 120px;
+    text-align: center;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+  }
+  .main-timer.green { color: var(--green); }
+  .main-timer.amber { color: var(--amber); }
+  .main-timer.red { color: var(--red); }
+  .main-timer.muted { color: var(--text-muted); }
+
+  .timer-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .state-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .state-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .state-dot.green { background: var(--green); }
+  .state-dot.amber { background: var(--amber); }
+  .state-dot.red { background: var(--red); }
+  .state-dot.blue { background: var(--accent); }
+
+  .frozen-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+  .f-badge {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 7px;
+  }
+  .f-badge.green { background: var(--green-soft); border-color: var(--green-border); color: var(--green-text); }
+  .f-badge.amber { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber-text); }
+  .f-badge.red { background: var(--red-soft); border-color: var(--red-border); color: var(--red-text); }
+
+  /* Audio Waveform (simulated live bars) */
+  .waveform {
+    display: flex;
+    align-items: center;
+    gap: 2.5px;
+    height: 28px;
+    width: 72px;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    visibility: hidden;
+    flex-shrink: 0;
+  }
+  .waveform.active { visibility: visible; }
+  .wave-bar {
+    flex: 1;
+    background: var(--accent);
+    border-radius: 2px;
+    height: 4px;
+    transition: height 0.08s linear;
+  }
+
+  .top-right-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .ctrl-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+  }
+  .ctrl-pill select {
+    border: none;
+    background: transparent;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    outline: none;
+  }
+  .ctrl-pill select option {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+  }
+  .theme-toggle-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .theme-toggle-btn:hover { background: var(--bg-hover); }
+  .ctrl-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  /* ZONE 2: Independent Scrollable Content Area */
+  .zone-middle {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px 28px;
+  }
+  .content-max {
+    max-width: 780px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .card-panel {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 9px;
+  }
+  .panel-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+  }
+  .scenario-h1 {
+    font-size: 19px;
+    font-weight: 700;
+    margin: 0 0 8px 0;
+    color: var(--text-primary);
+  }
+  .scenario-bg {
+    margin: 0 0 12px 0;
+    color: var(--text-secondary);
+    font-size: 15px;
+  }
+  .turn-bubble {
+    background: var(--bg-subtle);
+    border-left: 3px solid var(--border-strong);
+    padding: 10px 14px;
+    border-radius: 0 6px 6px 0;
+    margin-top: 8px;
+    font-size: 14.5px;
+  }
+  .turn-speaker {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+
+  /* Latest Turn Streaming Box */
+  .latest-turn-panel {
+    background: var(--bg-surface);
+    border: 1.5px solid var(--accent-border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .latest-turn-panel.hidden-turn {
+    border-style: dashed;
+    border-color: var(--border-strong);
+    background: var(--bg-subtle);
+  }
+  .latest-turn-text {
+    font-size: 17px;
+    line-height: 1.65;
+    color: var(--text-primary);
+    min-height: 44px;
+  }
+  .reveal-cursor {
+    display: inline-block;
+    width: 2px;
+    height: 17px;
+    background: var(--accent);
+    vertical-align: -2px;
+    margin-left: 2px;
+  }
+
+  /* Recommended Speaking Cards (Default Collapsed, 2-Level Progressive) */
+  .speaking-drawer {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .speaking-toggle {
+    width: 100%;
+    border: none;
+    background: var(--bg-surface);
+    padding: 11px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-align: left;
+  }
+  .speaking-toggle:hover { background: var(--bg-subtle); }
+  .speaking-list {
+    border-top: 1px solid var(--border);
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sp-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    background: var(--bg-card-inner);
+  }
+  .sp-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .sp-when {
+    font-size: 13.5px;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .a4-badge {
+    font-size: 11.5px;
+    font-weight: 700;
+    background: var(--green-soft);
+    color: var(--green-text);
+    border: 1px solid var(--green-border);
+    padding: 1px 7px;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .sp-bullets {
+    margin: 6px 0 8px 18px;
+    padding: 0;
+    font-size: 14px;
+    color: var(--text-primary);
+  }
+  .sp-script-btn {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    border-radius: 5px;
+    padding: 4px 10px;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .sp-script-btn:hover { background: var(--bg-subtle); }
+  .sp-script-box {
+    margin-top: 8px;
+    padding: 10px 12px;
+    background: var(--bg-subtle);
+    border-radius: 6px;
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text-primary);
+    font-style: italic;
+  }
+
+  /* Transcript / Keyboard Editing & Coach Feedback */
+  .editor-area {
+    width: 100%;
+    min-height: 98px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 11px 14px;
+    font-family: var(--sans);
+    font-size: 15.5px;
+    line-height: 1.6;
+    resize: vertical;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+  }
+  .editor-area:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-ring);
+  }
+  .error-banner {
+    background: var(--red-soft);
+    border: 1px solid var(--red-border);
+    color: var(--red-banner-text);
+    padding: 9px 14px;
+    border-radius: 7px;
+    font-size: 13.5px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .btn-sm {
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border-radius: 6px;
+    padding: 5px 11px;
+    font-size: 13px;
+    cursor: pointer;
+    font-weight: 500;
+  }
+  .btn-sm:hover { background: var(--bg-subtle); }
+  .btn-sm.danger { border-color: var(--red-border); color: var(--red); }
+
+  /* Coach Feedback & Follow-up Thread */
+  .score-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .score-pill {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 11px;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .score-pill.total {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+  .coach-md {
+    font-size: 15px;
+    line-height: 1.68;
+    white-space: pre-wrap;
+    color: var(--text-primary);
+  }
+  .followup-thread {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin-top: 12px;
+    border-top: 1px solid var(--border);
+    padding-top: 12px;
+  }
+  .fu-msg {
+    padding: 9px 13px;
+    border-radius: 8px;
+    font-size: 14.5px;
+  }
+  .fu-msg.user {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-msg-border);
+    align-self: flex-end;
+    max-width: 88%;
+  }
+  .fu-msg.coach {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    align-self: flex-start;
+    max-width: 92%;
+  }
+  .fu-input-row {
+    margin-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .fu-textarea {
+    width: 100%;
+    min-height: 58px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-family: var(--sans);
+    font-size: 14.5px;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    resize: vertical;
+  }
+  .fu-textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-ring);
+  }
+  .usernote-input {
+    width: 100%;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    padding: 7px 11px;
+    font-size: 13.5px;
+    color: var(--text-secondary);
+    background: var(--bg-card-inner);
+  }
+  .usernote-input:focus { outline: none; border-color: var(--accent); background: var(--bg-surface); }
+
+  /* ZONE 3: Fixed Bottom Action Dock (0px Main Button Coordinate Drift) */
+  .zone-dock {
+    flex: 0 0 82px;
+    height: 82px;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border);
+    padding: 0 24px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+    position: relative;
+  }
+  .dock-left {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+  }
+  .dock-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .dock-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+  .nav-btn {
+    height: 42px;
+    padding: 0 15px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .nav-btn:hover:not(:disabled) { background: var(--bg-subtle); }
+  .nav-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .nav-btn.highlight-next {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    box-shadow: var(--shadow-accent);
+  }
+  .nav-btn.highlight-next:hover:not(:disabled) { background: var(--accent-hover); }
+
+  /* Fixed-width, fixed-height primary button so (x, y) NEVER drifts */
+  .primary-btn {
+    width: 268px;
+    height: 48px;
+    border-radius: 10px;
+    border: none;
+    background: var(--accent);
+    color: #fff;
+    font-size: 15.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    user-select: none;
+    transition: background 0.12s;
+  }
+  .primary-btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .primary-btn:disabled {
+    background: var(--btn-disabled);
+    cursor: not-allowed;
+  }
+  .primary-btn.recording {
+    background: var(--red);
+  }
+  .primary-btn.secondary-hold {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1.5px solid var(--border-strong);
+  }
+  .primary-btn.secondary-hold:hover:not(:disabled) { background: var(--bg-subtle); }
+  .primary-btn.secondary-hold.holding {
+    background: var(--red-soft);
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  /* Reserved auxiliary slot so auxiliary actions never push main button */
+  .aux-slot {
+    min-width: 112px;
+    display: flex;
+    align-items: center;
+  }
+  .aux-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .aux-btn:hover { background: var(--bg-subtle); color: var(--text-primary); }
+
+  .kbd {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.2);
+    border: 1px solid rgba(255,255,255,0.3);
+  }
+  .nav-btn .kbd, .primary-btn.secondary-hold .kbd {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    color: var(--text-secondary);
+  }
+  .nav-btn.highlight-next .kbd {
+    background: rgba(255,255,255,0.2);
+    border-color: rgba(255,255,255,0.35);
+    color: #fff;
+  }
+
+  /* Floating Scroll-to-Bottom Pill (like Agent chat apps) */
+  .scroll-bottom-btn {
+    position: absolute;
+    bottom: 94px;
+    right: 26px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    box-shadow: var(--shadow-sm);
+    z-index: 15;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .scroll-bottom-btn:hover { background: var(--bg-subtle); }
+  .scroll-bottom-btn.hidden { display: none; }
+
+  /* Floating Toast inside drill pane */
+  .drill-toast {
+    position: absolute;
+    bottom: 92px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--toast-bg);
+    color: var(--toast-text);
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.22);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.15s;
+    z-index: 20;
+    white-space: nowrap;
+  }
+  .drill-toast.show { opacity: 1; }
+
+  /* Lightweight confirm dialog (uses role=dialog aria-modal=true to test shortcut guard!) */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: var(--backdrop);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .modal-backdrop.hidden { display: none; }
+  .modal-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px 22px;
+    width: 380px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.28);
+  }
+  .modal-title { font-weight: 700; font-size: 16px; margin: 0 0 8px 0; color: var(--text-primary); }
+  .modal-body { font-size: 14px; color: var(--text-secondary); margin: 0 0 16px 0; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+  /* Simulated DSH Host Composer at bottom (remains mounted per #2) */
+  .dsh-host-composer {
+    flex: 0 0 40px;
+    height: 40px;
+    background: var(--bg-composer);
+    border-top: 1px solid var(--border-strong);
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+</style>
+</head>
+<body>
+<div class="proto-shell">
+  <!-- Prototype Header & Live Telemetry -->
+  <div class="proto-topbar">
+    <div class="proto-brand">
+      <span class="proto-pill">PROTOTYPE · #12</span>
+      <span class="proto-question" title="验证情景演练：流式显现主按钮 0px 漂移、10 态计时节奏、快捷键焦点零误触与左侧情景库视觉密度">
+        验证：主按钮 0px 漂移 · 10 态计时节奏 · Space/方向键零误触 · 左侧树密度（纯虚构工科讨论样例）
+      </span>
+    </div>
+    <div class="proto-telemetry">
+      <div id="tele-drift" class="tele-chip ok" title="实时监测底部主按钮中心点相对基准坐标的偏移">主按钮漂移: Δx=0.0 Δy=0.0</div>
+      <div id="tele-state" class="tele-chip">状态: comprehending</div>
+      <div id="tele-focus" class="tele-chip">焦点: 容器</div>
+      <button id="btn-toggle-drawer" class="tele-btn ghost">隐藏引导/状态面板</button>
+      <button id="btn-reset-all" class="tele-btn">重置原型数据</button>
+    </div>
+  </div>
+
+  <!-- Guided Walkthroughs & Pure State Machine Inspector -->
+  <div id="proto-drawer" class="proto-drawer">
+    <div class="drawer-col">
+      <div id="wt-tabs" class="drawer-tabs"></div>
+      <p id="wt-desc" class="walkthrough-desc"></p>
+      <div id="wt-steps" class="walkthrough-steps"></div>
+    </div>
+    <div class="drawer-col">
+      <div class="inspector-box">
+        <div id="inspector-grid" class="inspector-grid"></div>
+        <div id="event-log" class="event-log"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Simulated DSH conversation.view Tab Bar -->
+  <div class="dsh-tabbar">
+    <div class="dsh-tabs-left">
+      <div class="dsh-tab">对话 (Chat)</div>
+      <div class="dsh-tab active">情景演练 (Scenario Drill)</div>
+    </div>
+    <div class="dsh-mode-switch">
+      <div class="mode-seg" title="本轮仅开放情景演练，模拟讨论为预留入口">
+        <button class="active">情景演练</button>
+        <button disabled title="Out of scope：本轮仅预留入口">模拟讨论 (预留)</button>
+      </div>
+      <label class="ctrl-check" title="勾选后模拟 ASR 转写失败（保留内存 WAV）">
+        <input type="checkbox" id="sim-asr-fail" /> 模拟ASR失败
+      </label>
+      <label class="ctrl-check" title="勾选后模拟老师 Agent 评审失败">
+        <input type="checkbox" id="sim-eval-fail" /> 模拟评审失败
+      </label>
+    </div>
+  </div>
+
+  <!-- Simulated DSH Workspace -->
+  <div class="dsh-workspace">
+    <!-- Left Sidebar: Scenario Deck Tree -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="deck-title-row">
+          <span class="deck-title">Demo Engineering Deck</span>
+          <span class="deck-lang-badge">EN-ONLY</span>
+        </div>
+        <div id="overview-strip" class="overview-strip"></div>
+        <div class="sidebar-controls">
+          <select id="sort-select" aria-label="排序方式">
+            <option value="likelihood">按可能性降序</option>
+            <option value="weakest">薄弱优先</option>
+            <option value="recent">最近演练</option>
+          </select>
+          <label class="hide-toggle">
+            <input type="checkbox" id="hide-practiced" />
+            隐藏已练习
+          </label>
+        </div>
+      </div>
+      <div id="tree-scroll" class="tree-scroll"></div>
+    </aside>
+
+    <!-- Right Main Drill Pane (tabindex=0 for local keyboard focus) -->
+    <main id="drill-pane" class="drill-pane" tabindex="0">
+      <!-- ZONE 1: Fixed Top Heads-Up Timer (Centered) -->
+      <header class="zone-top">
+        <div class="top-left">
+          <div class="timer-meta">
+            <div class="state-badge">
+              <span id="state-dot" class="state-dot"></span>
+              <span id="state-label">理解中</span>
+            </div>
+            <div id="frozen-badges" class="frozen-badges"></div>
+          </div>
+          <div id="waveform" class="waveform" aria-label="录音音量波形">
+            <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+            <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+            <div class="wave-bar"></div><div class="wave-bar"></div>
+          </div>
+        </div>
+        <div class="top-center">
+          <div id="main-timer" class="main-timer muted">0.0s</div>
+        </div>
+        <div class="top-right-controls">
+          <div class="ctrl-pill">
+            <span>语速</span>
+            <select id="wpm-select">
+              <option value="120">120 WPM</option>
+              <option value="150" selected>150 WPM</option>
+              <option value="180">180 WPM</option>
+            </select>
+          </div>
+          <div class="ctrl-pill">
+            <label class="ctrl-check">
+              <input type="checkbox" id="keyboard-mode" />
+              纯键盘
+            </label>
+          </div>
+          <button id="btn-theme-toggle" class="theme-toggle-btn" title="切换亮色/暗色模式（默认跟随系统）">☾ 暗色</button>
+        </div>
+      </header>
+
+      <!-- ZONE 2: Independent Scrollable Content -->
+      <section id="zone-middle" class="zone-middle">
+        <div id="content-max" class="content-max"></div>
+      </section>
+
+      <!-- ZONE 3: Fixed Bottom Action Dock (0px Main Button Coordinate Drift) -->
+      <footer class="zone-dock">
+        <div class="dock-left">
+          <button id="btn-prev" class="nav-btn">上一个 <span class="kbd">←</span></button>
+          <div id="aux-slot-left" class="aux-slot"></div>
+        </div>
+        <div class="dock-center">
+          <button id="btn-primary" class="primary-btn">完成理解 <span class="kbd">Space</span></button>
+        </div>
+        <div class="dock-right">
+          <div id="aux-slot-right" class="aux-slot" style="justify-content:flex-end;"></div>
+          <button id="btn-next" class="nav-btn">下一个 <span class="kbd">→</span></button>
+        </div>
+      </footer>
+
+      <button id="btn-scroll-bottom" class="scroll-bottom-btn hidden" type="button">↓ 回到底部</button>
+      <div id="drill-toast" class="drill-toast"></div>
+    </main>
+  </div>
+
+  <!-- Simulated DSH Host Bottom Composer (always mounted) -->
+  <div class="dsh-host-composer">
+    <span>DSH 宿主底部 Composer</span>
+  </div>
+</div>
+
+<!-- Lightweight Confirm Modal (tests [role="dialog"][aria-modal="true"] shortcut guard) -->
+<div id="confirm-modal" class="modal-backdrop hidden">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <h3 id="confirm-title" class="modal-title">当前发言尚未提交</h3>
+    <p id="confirm-body" class="modal-body">切换情景卡片将放弃当前未提交的发言记录，是否继续？</p>
+    <div class="modal-actions">
+      <button id="confirm-cancel" class="btn-sm">留在本卡</button>
+      <button id="confirm-ok" class="btn-sm danger">放弃并切换</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================================================================== -->
+<!-- PORTABLE PURE STATE MACHINE MODULE (No DOM, no document, liftable)    -->
+<!-- ===================================================================== -->
+<script id="pure-scenario-drill-machine">
+const ScenarioDrillMachine = (() => {
+  const DEBOUNCE_REVEAL_MS = 300;
+  const LONG_PRESS_MS = 350;
+  const MAX_SPEAKING_MS = 120000;
+  const MAX_FOLLOWUP_MS = 60000;
+
+  const BLOCKED_ARROW_STATES = new Set(['speaking', 'transcribing', 'editing']);
+
+  function createInitialState(deck, initialAttempts) {
+    const firstCard = deck.scenarios[0];
+    return {
+      deck,
+      attempts: initialAttempts.map(a => ({ ...a, followUps: [...a.followUps] })),
+      activeScenarioId: firstCard.id,
+      activeAttemptId: null, // null = live drill on activeScenarioId; string = playback/current attempt
+      phase: 'comprehending',
+      // Options
+      wpm: 150,
+      inputMode: 'voice', // 'voice' | 'text'
+      sortBy: 'likelihood', // 'likelihood' | 'weakest' | 'recent'
+      hidePracticed: false,
+      expandedScenarioIds: [firstCard.id],
+      // Live drill transient state
+      revealedWordCount: 0,
+      revealEnteredAt: 0,
+      revealInterrupted: false,
+      comprehensionTimeMs: 0,
+      waitTimeMs: 0,
+      speakingTimeMs: 0,
+      hasInMemoryWav: false,
+      asrError: null,
+      draftTranscript: '',
+      followUpDraft: '',
+      // Speaking cards progressive disclosure (collapsed by default)
+      speakingDrawerOpen: false,
+      openScriptCardIds: [],
+      // Telemetry / last transition
+      lastAction: 'INIT',
+      lastGuardNote: null,
+    };
+  }
+
+  function getScenarioById(state, id) {
+    return state.deck.scenarios.find(s => s.id === id) || null;
+  }
+
+  function getAttemptsForScenario(state, scenarioId) {
+    return state.attempts
+      .filter(a => a.scenarioId === scenarioId)
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  function isScenarioPracticed(state, scenarioId) {
+    return state.attempts.some(a => a.scenarioId === scenarioId && a.status === 'completed');
+  }
+
+  function getVisibleScenarios(state) {
+    const stages = ['stage1', 'stage2'];
+    const result = [];
+    for (const stage of stages) {
+      let cards = state.deck.scenarios.filter(s => s.stage === stage);
+      if (state.hidePracticed) {
+        cards = cards.filter(s => !isScenarioPracticed(state, s.id) || s.id === state.activeScenarioId);
+      }
+      cards.sort((a, b) => {
+        if (state.sortBy === 'likelihood') {
+          return b.likelihood - a.likelihood || a.order - b.order;
+        }
+        if (state.sortBy === 'weakest') {
+          const aAtt = getAttemptsForScenario(state, a.id).filter(x => x.status === 'completed');
+          const bAtt = getAttemptsForScenario(state, b.id).filter(x => x.status === 'completed');
+          const aScore = aAtt.length ? aAtt[0].totalScore : -1;
+          const bScore = bAtt.length ? bAtt[0].totalScore : -1;
+          if (aScore !== bScore) return aScore - bScore; // unpracticed (-1) first, then lowest score
+          const aWait = aAtt.length ? aAtt[0].waitTimeMs : 99999;
+          const bWait = bAtt.length ? bAtt[0].waitTimeMs : 99999;
+          return bWait - aWait;
+        }
+        // recent
+        const aLast = getAttemptsForScenario(state, a.id)[0]?.createdAt || 0;
+        const bLast = getAttemptsForScenario(state, b.id)[0]?.createdAt || 0;
+        return bLast - aLast || b.likelihood - a.likelihood;
+      });
+      result.push(...cards);
+    }
+    return result;
+  }
+
+  function getOverviewMetrics(state) {
+    const total = state.deck.scenarios.length;
+    const practicedIds = new Set(state.attempts.filter(a => a.status === 'completed').map(a => a.scenarioId));
+    const completed = state.attempts
+      .filter(a => a.status === 'completed')
+      .sort((a, b) => b.createdAt - a.createdAt);
+    const avgWaitMs = completed.length
+      ? Math.round(completed.reduce((sum, a) => sum + a.waitTimeMs, 0) / completed.length)
+      : null;
+    const recent5 = completed.slice(0, 5);
+    const avgScore5 = recent5.length
+      ? (recent5.reduce((sum, a) => sum + a.totalScore, 0) / recent5.length).toFixed(1)
+      : null;
+    return {
+      practicedCount: practicedIds.size,
+      totalCount: total,
+      avgWaitMs,
+      avgScore5,
+    };
+  }
+
+  function isArrowBlocked(state) {
+    return BLOCKED_ARROW_STATES.has(state.phase);
+  }
+
+  function getNeighborScenarioId(state, direction) {
+    const visible = getVisibleScenarios(state);
+    const idx = visible.findIndex(s => s.id === state.activeScenarioId);
+    if (idx === -1) return null;
+    const nextIdx = idx + direction;
+    if (nextIdx < 0 || nextIdx >= visible.length) return null;
+    return visible[nextIdx].id;
+  }
+
+  function resetTransientForScenario(state, scenarioId, actionName) {
+    const expanded = state.expandedScenarioIds.includes(scenarioId)
+      ? state.expandedScenarioIds
+      : [...state.expandedScenarioIds, scenarioId];
+    return {
+      ...state,
+      activeScenarioId: scenarioId,
+      activeAttemptId: null,
+      phase: 'comprehending',
+      expandedScenarioIds: expanded,
+      revealedWordCount: 0,
+      revealEnteredAt: 0,
+      revealInterrupted: false,
+      comprehensionTimeMs: 0,
+      waitTimeMs: 0,
+      speakingTimeMs: 0,
+      hasInMemoryWav: false,
+      asrError: null,
+      draftTranscript: '',
+      followUpDraft: '',
+      speakingDrawerOpen: false,
+      openScriptCardIds: [],
+      lastAction: actionName,
+      lastGuardNote: null,
+    };
+  }
+
+  function reducer(state, action) {
+    const now = action.now ?? Date.now();
+    switch (action.type) {
+      case 'SET_WPM':
+        return { ...state, wpm: action.wpm, lastAction: `SET_WPM(${action.wpm})` };
+
+      case 'SET_INPUT_MODE':
+        return { ...state, inputMode: action.mode, lastAction: `SET_INPUT_MODE(${action.mode})` };
+
+      case 'SET_SORT':
+        return { ...state, sortBy: action.sortBy, lastAction: `SET_SORT(${action.sortBy})` };
+
+      case 'SET_HIDE_PRACTICED':
+        return { ...state, hidePracticed: action.value, lastAction: `SET_HIDE_PRACTICED(${action.value})` };
+
+      case 'TOGGLE_SCENARIO_EXPAND': {
+        const exists = state.expandedScenarioIds.includes(action.scenarioId);
+        return {
+          ...state,
+          expandedScenarioIds: exists
+            ? state.expandedScenarioIds.filter(id => id !== action.scenarioId)
+            : [...state.expandedScenarioIds, action.scenarioId],
+          lastAction: `TOGGLE_TREE(${action.scenarioId})`,
+        };
+      }
+
+      case 'TOGGLE_SPEAKING_DRAWER':
+        return {
+          ...state,
+          speakingDrawerOpen: !state.speakingDrawerOpen,
+          lastAction: `TOGGLE_SPEAKING_DRAWER(${!state.speakingDrawerOpen})`,
+        };
+
+      case 'TOGGLE_SCRIPT_CARD': {
+        const open = state.openScriptCardIds.includes(action.cardId);
+        return {
+          ...state,
+          openScriptCardIds: open
+            ? state.openScriptCardIds.filter(id => id !== action.cardId)
+            : [...state.openScriptCardIds, action.cardId],
+          lastAction: `TOGGLE_SCRIPT(${action.cardId})`,
+        };
+      }
+
+      case 'SELECT_SCENARIO':
+        return resetTransientForScenario(state, action.scenarioId, `SELECT_SCENARIO(${action.scenarioId})`);
+
+      case 'NAVIGATE_ARROW': {
+        if (isArrowBlocked(state)) {
+          return {
+            ...state,
+            lastAction: `ARROW_${action.direction > 0 ? 'RIGHT' : 'LEFT'}_BLOCKED`,
+            lastGuardNote: `在 ${state.phase} 态下已屏蔽方向键防误触`,
+          };
+        }
+        const targetId = getNeighborScenarioId(state, action.direction);
+        if (!targetId) {
+          return {
+            ...state,
+            lastAction: 'NAVIGATE_BOUNDARY',
+            lastGuardNote: action.direction > 0 ? '已是列表最后一张可见情景卡' : '已是列表第一张可见情景卡',
+          };
+        }
+        return resetTransientForScenario(state, targetId, `NAVIGATE_ARROW(${action.direction > 0 ? 'NEXT' : 'PREV'})`);
+      }
+
+      case 'OPEN_ATTEMPT': {
+        const att = state.attempts.find(a => a.id === action.attemptId);
+        if (!att) return state;
+        const expanded = state.expandedScenarioIds.includes(att.scenarioId)
+          ? state.expandedScenarioIds
+          : [...state.expandedScenarioIds, att.scenarioId];
+        return {
+          ...state,
+          activeScenarioId: att.scenarioId,
+          activeAttemptId: att.id,
+          phase: att.status === 'evaluating' ? 'evaluating' : att.status === 'failed' ? 'failed' : 'follow_up_ready',
+          expandedScenarioIds: expanded,
+          revealedWordCount: getScenarioById(state, att.scenarioId).latestTurn.text.split(/\s+/).length,
+          revealInterrupted: false,
+          comprehensionTimeMs: att.comprehensionTimeMs,
+          waitTimeMs: att.waitTimeMs,
+          speakingTimeMs: att.speakingTimeMs,
+          draftTranscript: att.editedTranscript,
+          followUpDraft: '',
+          speakingDrawerOpen: false,
+          openScriptCardIds: [],
+          lastAction: `OPEN_ATTEMPT(${att.id})`,
+          lastGuardNote: null,
+        };
+      }
+
+      case 'REDRILL_CURRENT':
+        return resetTransientForScenario(state, state.activeScenarioId, 'REDRILL_CURRENT');
+
+      case 'FINISH_COMPREHENDING': {
+        if (state.phase !== 'comprehending') return state;
+        return {
+          ...state,
+          phase: 'revealing',
+          comprehensionTimeMs: action.comprehensionTimeMs ?? state.comprehensionTimeMs,
+          revealedWordCount: 0,
+          revealEnteredAt: now,
+          lastAction: 'FINISH_COMPREHENDING → revealing',
+          lastGuardNote: null,
+        };
+      }
+
+      case 'ADVANCE_REVEAL': {
+        if (state.phase !== 'revealing') return state;
+        const words = getScenarioById(state, state.activeScenarioId).latestTurn.text.split(/\s+/);
+        const nextCount = Math.min(words.length, state.revealedWordCount + 1);
+        if (nextCount >= words.length) {
+          return {
+            ...state,
+            revealedWordCount: words.length,
+            phase: 'waiting',
+            waitTimeMs: 0,
+            lastAction: 'REVEAL_COMPLETE → waiting',
+          };
+        }
+        return { ...state, revealedWordCount: nextCount };
+      }
+
+      case 'SKIP_REVEAL': {
+        if (state.phase !== 'revealing') return state;
+        const words = getScenarioById(state, state.activeScenarioId).latestTurn.text.split(/\s+/);
+        return {
+          ...state,
+          revealedWordCount: words.length,
+          phase: 'waiting',
+          waitTimeMs: 0,
+          lastAction: 'SKIP_REVEAL → waiting',
+          lastGuardNote: null,
+        };
+      }
+
+      case 'INTERRUPT_REVEAL_TO_SPEAK': {
+        if (state.phase !== 'revealing') return state;
+        const elapsed = now - state.revealEnteredAt;
+        if (elapsed < DEBOUNCE_REVEAL_MS) {
+          return {
+            ...state,
+            lastAction: 'INTERRUPT_DEBOUNCED',
+            lastGuardNote: `防抖保护中（${elapsed}ms < 300ms），忽略连击`,
+          };
+        }
+        return {
+          ...state,
+          revealInterrupted: true,
+          waitTimeMs: 0,
+          speakingTimeMs: 0,
+          phase: 'speaking',
+          lastAction: `INTERRUPT_REVEAL → speaking (停在第 ${state.revealedWordCount} 词, wait=0)`,
+          lastGuardNote: null,
+        };
+      }
+
+      case 'TICK_WAIT':
+        if (state.phase !== 'waiting') return state;
+        return { ...state, waitTimeMs: action.waitTimeMs };
+
+      case 'START_SPEAKING': {
+        if (state.phase !== 'waiting') return state;
+        return {
+          ...state,
+          phase: 'speaking',
+          waitTimeMs: action.waitTimeMs ?? state.waitTimeMs,
+          speakingTimeMs: 0,
+          lastAction: `START_SPEAKING (wait=${((action.waitTimeMs ?? state.waitTimeMs)/1000).toFixed(1)}s)`,
+          lastGuardNote: null,
+        };
+      }
+
+      case 'TICK_SPEAKING':
+        if (state.phase !== 'speaking') return state;
+        if (action.speakingTimeMs >= MAX_SPEAKING_MS) {
+          return reducer(
+            { ...state, speakingTimeMs: MAX_SPEAKING_MS },
+            { type: 'STOP_SPEAKING', speakingTimeMs: MAX_SPEAKING_MS, autoCapped: true, now }
+          );
+        }
+        return { ...state, speakingTimeMs: action.speakingTimeMs };
+
+      case 'STOP_SPEAKING': {
+        if (state.phase !== 'speaking') return state;
+        const finalSpeakMs = action.speakingTimeMs ?? state.speakingTimeMs;
+        if (state.inputMode === 'text') {
+          const text = (action.text ?? state.draftTranscript).trim();
+          if (!text) {
+            return {
+              ...state,
+              lastAction: 'SUBMIT_EMPTY_BLOCKED',
+              lastGuardNote: '请先输入作答内容再提交',
+            };
+          }
+          return createAndStartEvaluation(state, text, finalSpeakMs, now, 'KEYBOARD_STOP_AND_SUBMIT → evaluating');
+        }
+        return {
+          ...state,
+          phase: 'transcribing',
+          speakingTimeMs: finalSpeakMs,
+          hasInMemoryWav: true,
+          asrError: null,
+          lastAction: action.autoCapped ? 'AUTO_CAP_120S → transcribing' : 'STOP_SPEAKING → transcribing',
+          lastGuardNote: null,
+        };
+      }
+
+      case 'CANCEL_TRANSCRIBING': {
+        if (state.phase !== 'transcribing') return state;
+        return {
+          ...state,
+          phase: 'editing',
+          asrError: '已取消转写，可点击「重试转写」或直接手动补录。',
+          lastAction: 'CANCEL_TRANSCRIBING → editing',
+        };
+      }
+
+      case 'TRANSCRIBE_SUCCESS': {
+        if (state.phase !== 'transcribing') return state;
+        return {
+          ...state,
+          phase: 'editing',
+          draftTranscript: action.transcript,
+          asrError: null,
+          lastAction: 'TRANSCRIBE_SUCCESS → editing (no auto-focus)',
+        };
+      }
+
+      case 'TRANSCRIBE_FAILED': {
+        if (state.phase !== 'transcribing') return state;
+        return {
+          ...state,
+          phase: 'editing',
+          asrError: action.error || '语音转写服务无响应（内存 WAV 已保留，计时未丢失）',
+          lastAction: 'TRANSCRIBE_FAILED → editing (WAV kept)',
+        };
+      }
+
+      case 'RETRY_TRANSCRIBE': {
+        if (state.phase !== 'editing' || !state.hasInMemoryWav) return state;
+        return {
+          ...state,
+          phase: 'transcribing',
+          asrError: null,
+          lastAction: 'RETRY_TRANSCRIBE → transcribing',
+        };
+      }
+
+      case 'UPDATE_DRAFT_TRANSCRIPT':
+        return { ...state, draftTranscript: action.text };
+
+      case 'DISCARD_EDITING':
+        if (state.phase !== 'editing') return state;
+        return resetTransientForScenario(state, state.activeScenarioId, 'DISCARD_EDITING → comprehending');
+
+      case 'SUBMIT_EDITING': {
+        if (state.phase !== 'editing') return state;
+        const text = state.draftTranscript.trim();
+        if (!text) {
+          return { ...state, lastAction: 'SUBMIT_EMPTY_BLOCKED', lastGuardNote: '转写稿为空，请补录后提交' };
+        }
+        return createAndStartEvaluation(state, text, state.speakingTimeMs, now, 'SUBMIT_EDITING → evaluating');
+      }
+
+      case 'EVAL_STREAM_CHUNK': {
+        const attempts = state.attempts.map(a =>
+          a.id === action.attemptId ? { ...a, coachMarkdown: action.markdown } : a
+        );
+        return { ...state, attempts };
+      }
+
+      case 'EVAL_COMPLETE': {
+        const attempts = state.attempts.map(a =>
+          a.id === action.attemptId
+            ? {
+                ...a,
+                status: 'completed',
+                coachMarkdown: action.markdown,
+                scores: action.scores,
+                totalScore: action.scores.content + action.scores.interaction + action.scores.language,
+              }
+            : a
+        );
+        const isCurrent = state.activeAttemptId === action.attemptId;
+        return {
+          ...state,
+          attempts,
+          phase: isCurrent ? 'follow_up_ready' : state.phase,
+          lastAction: isCurrent ? 'EVAL_COMPLETE → follow_up_ready' : `BG_EVAL_COMPLETE(${action.attemptId})`,
+        };
+      }
+
+      case 'EVAL_FAILED': {
+        const attempts = state.attempts.map(a =>
+          a.id === action.attemptId ? { ...a, status: 'failed' } : a
+        );
+        const isCurrent = state.activeAttemptId === action.attemptId;
+        return {
+          ...state,
+          attempts,
+          phase: isCurrent ? 'failed' : state.phase,
+          lastAction: isCurrent ? 'EVAL_FAILED → failed' : `BG_EVAL_FAILED(${action.attemptId})`,
+        };
+      }
+
+      case 'RETRY_EVAL': {
+        if (state.phase !== 'failed' || !state.activeAttemptId) return state;
+        const attempts = state.attempts.map(a =>
+          a.id === state.activeAttemptId ? { ...a, status: 'evaluating', coachMarkdown: '' } : a
+        );
+        return {
+          ...state,
+          attempts,
+          phase: 'evaluating',
+          lastAction: 'RETRY_EVAL → evaluating',
+        };
+      }
+
+      case 'START_FOLLOWUP_RECORDING': {
+        if (state.phase !== 'follow_up_ready') return state;
+        return {
+          ...state,
+          phase: 'follow_up_recording',
+          lastAction: 'LONG_PRESS_≥350ms → follow_up_recording',
+          lastGuardNote: null,
+        };
+      }
+
+      case 'SHORT_PRESS_IGNORED': {
+        if (state.phase !== 'follow_up_ready') return state;
+        return {
+          ...state,
+          lastAction: 'SHORT_PRESS_<350ms_IGNORED',
+          lastGuardNote: '长按 ≥350ms 语音追问，或按 → 进入下一个情景',
+        };
+      }
+
+      case 'CANCEL_FOLLOWUP_RECORDING': {
+        if (state.phase !== 'follow_up_recording') return state;
+        return {
+          ...state,
+          phase: 'follow_up_ready',
+          lastAction: `CANCEL_FOLLOWUP_REC(${action.reason || 'cancel'}) → follow_up_ready`,
+          lastGuardNote: action.reason ? `已取消语音追问（${action.reason}）` : null,
+        };
+      }
+
+      case 'FINISH_FOLLOWUP_RECORDING': {
+        if (state.phase !== 'follow_up_recording') return state;
+        return {
+          ...state,
+          phase: 'follow_up_draft',
+          followUpDraft: action.transcript,
+          lastAction: 'FOLLOWUP_TRANSCRIBED → follow_up_draft (no auto-focus)',
+        };
+      }
+
+      case 'UPDATE_FOLLOWUP_DRAFT':
+        return {
+          ...state,
+          followUpDraft: action.text,
+          phase: state.phase === 'follow_up_ready' && action.text.trim() ? 'follow_up_draft' : state.phase,
+        };
+
+      case 'CLEAR_FOLLOWUP_DRAFT':
+        if (state.phase !== 'follow_up_draft') return state;
+        return {
+          ...state,
+          followUpDraft: '',
+          phase: 'follow_up_ready',
+          lastAction: 'CLEAR_FOLLOWUP_DRAFT → follow_up_ready',
+        };
+
+      case 'SEND_FOLLOWUP': {
+        if (state.phase !== 'follow_up_ready' && state.phase !== 'follow_up_draft') return state;
+        const q = (action.text ?? state.followUpDraft).trim();
+        if (!q || !state.activeAttemptId) return state;
+        const attempts = state.attempts.map(a =>
+          a.id === state.activeAttemptId
+            ? { ...a, followUps: [...a.followUps, { role: 'user', text: q }, { role: 'coach', text: '正在思考更地道的口语替代表达…' }] }
+            : a
+        );
+        return {
+          ...state,
+          attempts,
+          followUpDraft: '',
+          phase: 'follow_up_streaming',
+          lastAction: 'SEND_FOLLOWUP → follow_up_streaming',
+        };
+      }
+
+      case 'FOLLOWUP_REPLY_COMPLETE': {
+        const attempts = state.attempts.map(a => {
+          if (a.id !== action.attemptId) return a;
+          const fus = [...a.followUps];
+          if (fus.length && fus[fus.length - 1].role === 'coach') {
+            fus[fus.length - 1] = { role: 'coach', text: action.reply };
+          }
+          return { ...a, followUps: fus };
+        });
+        const isCurrent = state.activeAttemptId === action.attemptId;
+        return {
+          ...state,
+          attempts,
+          phase: isCurrent && state.phase === 'follow_up_streaming' ? 'follow_up_ready' : state.phase,
+          lastAction: isCurrent ? 'FOLLOWUP_COMPLETE → follow_up_ready' : 'BG_FOLLOWUP_COMPLETE',
+        };
+      }
+
+      case 'UPDATE_USER_NOTE': {
+        if (!state.activeAttemptId) return state;
+        const attempts = state.attempts.map(a =>
+          a.id === state.activeAttemptId ? { ...a, userNote: action.note } : a
+        );
+        return { ...state, attempts };
+      }
+
+      default:
+        return state;
+    }
+  }
+
+  function createAndStartEvaluation(state, text, speakingTimeMs, now, actionName) {
+    const attemptId = 'att-' + Math.random().toString(36).slice(2, 8);
+    const newAttempt = {
+      id: attemptId,
+      scenarioId: state.activeScenarioId,
+      createdAt: now,
+      status: 'evaluating',
+      inputMode: state.inputMode,
+      comprehensionTimeMs: state.comprehensionTimeMs,
+      waitTimeMs: state.waitTimeMs,
+      speakingTimeMs,
+      editedTranscript: text,
+      coachMarkdown: '',
+      scores: null,
+      totalScore: null,
+      followUps: [],
+      userNote: '',
+    };
+    return {
+      ...state,
+      attempts: [newAttempt, ...state.attempts],
+      activeAttemptId: attemptId,
+      phase: 'evaluating',
+      speakingTimeMs,
+      draftTranscript: text,
+      hasInMemoryWav: false,
+      asrError: null,
+      lastAction: actionName,
+      lastGuardNote: null,
+    };
+  }
+
+  return {
+    DEBOUNCE_REVEAL_MS,
+    LONG_PRESS_MS,
+    MAX_SPEAKING_MS,
+    MAX_FOLLOWUP_MS,
+    createInitialState,
+    reducer,
+    getScenarioById,
+    getAttemptsForScenario,
+    isScenarioPracticed,
+    getVisibleScenarios,
+    getOverviewMetrics,
+    isArrowBlocked,
+    getNeighborScenarioId,
+  };
+})();
+</script>
+
+<!-- ===================================================================== -->
+<!-- THROWAWAY INTERACTIVE SHELL, SYNTHETIC DATA & GUIDED WALKTHROUGHS     -->
+<!-- ===================================================================== -->
+<script>
+(() => {
+  // 100% synthetic, generic engineering academic discussion deck (zero real exam content)
+  const SYNTHETIC_DECK = {
+    id: 'demo-engineering-2026',
+    title: 'Demo Engineering Deck',
+    cardLanguage: 'en',
+    scenarios: [
+      {
+        id: 'sc-1',
+        stage: 'stage1',
+        order: 1,
+        likelihood: 5,
+        title: 'Sidewalk Delivery Robots: Speed Cap vs. Route Efficiency',
+        background: 'Your group is evaluating municipal regulations for autonomous sidewalk delivery robots. Two teammates already agreed that a hard 6 km/h cap improves pedestrian comfort.',
+        earlierTurns: [
+          { speaker: 'Peer A (Structured)', text: 'Setting a uniform 6 km/h limit keeps the policy simple for enforcement and reassures elderly pedestrians.' }
+        ],
+        latestTurn: {
+          speaker: 'Peer B (Practical skeptic)',
+          text: 'Wait, if we lock the speed at six kilometers per hour everywhere, won’t that double delivery times during off-peak hours and make small local shops drop the service altogether?'
+        },
+        mockAsr: 'I see your point about off-peak efficiency, and I think a static cap might be too rigid. Instead of one fixed limit, we could use dynamic speed zones—keeping six kilometers per hour near crosswalks and schools, while allowing slightly faster cruise speeds on wide, low-footfall corridors. That way we protect pedestrian safety without hurting small business adoption.',
+        speakingCards: [
+          {
+            id: 'sp-1a',
+            whenToUse: 'When a teammate warns that a uniform safety rule harms operational viability',
+            inA4: true,
+            examOutline: [
+              'Validate trade-off: rigid cap hurts off-peak adoption',
+              'Propose tiered/geofenced speed zones (high-density vs. wide corridors)',
+              'Close with dual win: safety preserved + local shop viability'
+            ],
+            practiceScript: 'That is a fair concern—a one-size-fits-all cap could easily price out smaller shops. What if we shift from a static limit to geofenced speed zones? Robots could stay at 6 km/h near crossings and crowded plazas, while moving slightly faster on wide, low-traffic paths. That keeps pedestrians comfortable without killing delivery economics.'
+          },
+          {
+            id: 'sp-1b',
+            whenToUse: 'When you want to anchor the compromise in an auditable sensor metric',
+            inA4: false,
+            examOutline: [
+              'Tie speed dynamically to real-time pedestrian density via onboard LiDAR',
+              'Log speed-zone compliance for municipal review'
+            ],
+            practiceScript: 'We do not have to guess pedestrian density by time of day. Since these units already run LiDAR for obstacle avoidance, we can cap speed dynamically whenever two or more pedestrians enter a five-meter radius.'
+          }
+        ]
+      },
+      {
+        id: 'sc-2',
+        stage: 'stage1',
+        order: 2,
+        likelihood: 4,
+        title: 'Campus Microgrid: Lithium-Ion vs. Flow Battery Storage',
+        background: 'The team is choosing an energy storage architecture for a university solar microgrid with a 15-year lifecycle target.',
+        earlierTurns: [
+          { speaker: 'Peer A', text: 'Lithium-ion packs have the lowest upfront capital cost and compact footprints for our rooftop inverter room.' }
+        ],
+        latestTurn: {
+          speaker: 'Peer C (Lifecycle focus)',
+          text: 'True, lithium-ion is cheaper today, but once you factor in cell degradation and replacement around year eight, does the upfront savings actually hold up over a fifteen-year campus budget?'
+        },
+        mockAsr: 'That is a really important lifecycle point. If we only look at year-one capital expenditure, lithium-ion looks unbeatable, but replacing degraded packs mid-cycle adds both cost and disposal risk. A hybrid setup could work well here—using a smaller lithium bank for fast peak shaving and a vanadium flow unit for multi-hour evening load shifting.',
+        speakingCards: [
+          {
+            id: 'sp-2a',
+            whenToUse: 'When debate splits between low upfront CAPEX and long-term lifecycle OPEX',
+            inA4: true,
+            examOutline: [
+              'Acknowledge year-8 replacement cost gap',
+              'Suggest hybrid storage: Li-ion for fast peaks + flow battery for duration',
+              'Match each chemistry to its duty cycle'
+            ],
+            practiceScript: 'You are right that year-one CAPEX hides the mid-life replacement bill. Instead of treating this as an all-or-nothing choice, we could split the duty cycle—use a compact lithium bank for rapid peak shaving, and pair it with a flow battery for daily multi-hour evening discharge.'
+          }
+        ]
+      },
+      {
+        id: 'sc-3',
+        stage: 'stage1',
+        order: 3,
+        likelihood: 4,
+        title: 'AI Code Review in Safety-Critical Embedded Firmware',
+        background: 'Discussing whether an engineering team should introduce LLM-assisted pull request reviews for automotive sensor firmware.',
+        earlierTurns: [],
+        latestTurn: {
+          speaker: 'Peer B',
+          text: 'My worry is automation bias—if junior engineers see a green checkmark from an AI reviewer, they might rubber-stamp subtle timing bugs that static analyzers already miss.'
+        },
+        mockAsr: 'Automation bias is definitely the biggest human-factors risk here. Rather than letting the model issue an approval checkmark, we should restrict it to a checklist generator that flags potential race conditions and asks the human reviewer targeted questions. Final sign-off stays strictly with a senior engineer and deterministic MISRA checks.',
+        speakingCards: [
+          {
+            id: 'sp-3a',
+            whenToUse: 'When a teammate raises automation bias or over-reliance on AI tools',
+            inA4: true,
+            examOutline: [
+              'Agree automation bias is a human-factors risk',
+              'Remove approval power: AI only surfaces questions / edge-case prompts',
+              'Keep deterministic static analysis + human sign-off mandatory'
+            ],
+            practiceScript: 'I completely agree on automation bias—giving an AI tool a green checkmark is asking for rubber-stamping. What if we strip away its approval role completely and only use it to generate targeted review questions on concurrency and memory bounds, while deterministic static analysis and senior sign-off remain mandatory?'
+          }
+        ]
+      },
+      {
+        id: 'sc-4',
+        stage: 'stage1',
+        order: 4,
+        likelihood: 3,
+        title: 'Open-Source Hardware Kits in Undergraduate Labs',
+        background: 'Debating whether to replace proprietary lab oscilloscopes and microcontroller kits with open-source hardware platforms.',
+        earlierTurns: [],
+        latestTurn: {
+          speaker: 'Peer A',
+          text: 'Open-source boards are affordable for students to take home, though I wonder who maintains the calibration and firmware updates once the current teaching assistants graduate.'
+        },
+        mockAsr: 'Maintenance continuity is a classic weak spot for open lab hardware. We can avoid that by freezing a verified hardware revision for three academic years and keeping a shared calibration script in the department repository, so incoming TAs only run a standard check rather than reinventing the toolchain.',
+        speakingCards: [
+          {
+            id: 'sp-4a',
+            whenToUse: 'When open-source adoption is challenged on long-term maintenance and TA turnover',
+            inA4: true,
+            examOutline: [
+              'Freeze validated hardware/firmware revision on a 3-year cycle',
+              'Standardize automated calibration checklist for TA handover'
+            ],
+            practiceScript: 'Maintenance turnover is a real trap with open hardware. We can contain it by freezing one validated board revision for a three-year cycle and bundling an automated self-test script, so new TAs just run a ten-minute acceptance check each semester.'
+          }
+        ]
+      },
+      {
+        id: 'sc-5',
+        stage: 'stage2',
+        order: 5,
+        likelihood: 5,
+        title: 'Extension: Funding Low-Carbon Concrete in Municipal Bridges',
+        background: 'Stage 2 extension prompt: The examiner asks how a city with a tight infrastructure budget can justify the 15% material premium of low-carbon concrete.',
+        earlierTurns: [],
+        latestTurn: {
+          speaker: 'Peer C',
+          text: 'If the city council only approves the lowest bid on paper, how do we even get low-carbon concrete past the procurement committee without blowing the bridge budget?'
+        },
+        mockAsr: 'One practical way is to apply low-carbon mixes selectively to non-structural or moderate-load elements first, where the cost premium is smaller and curing schedules are less risky. At the same time, we can frame the procurement bid around total lifecycle emissions and durability rather than upfront material price alone.',
+        speakingCards: [
+          {
+            id: 'sp-5a',
+            whenToUse: 'When Stage 2 introduces a tight budget / lowest-bid procurement constraint',
+            inA4: true,
+            examOutline: [
+              'Phased adoption: pilot on non-critical pours first to cap cost delta',
+              'Shift procurement scoring from pure lowest-bid to lifecycle value'
+            ],
+            practiceScript: 'We do not need to switch 100% of the pour on day one. Starting with non-structural elements like retaining walls keeps the total project cost increase under two percent, while giving the procurement team local durability data to justify lifecycle-weighted bidding later.'
+          }
+        ]
+      },
+      {
+        id: 'sc-6',
+        stage: 'stage2',
+        order: 6,
+        likelihood: 3,
+        title: 'Extension: Edge Vision Traffic Signals & Privacy Pushback',
+        background: 'Stage 2 extension prompt: Residents are concerned that camera-based adaptive traffic lights will enable persistent vehicle tracking.',
+        earlierTurns: [],
+        latestTurn: {
+          speaker: 'Peer B',
+          text: 'Even if we promise not to store raw video, residents rarely trust a black-box camera mounted at every intersection. What concrete technical safeguard would actually earn public trust?'
+        },
+        mockAsr: 'Promises alone definitely will not satisfy residents. Technically, we should process frames strictly on-device to output anonymous queue counts and discard raw pixels in volatile memory within milliseconds—and pair that with an independent hardware audit or low-resolution thermal sensors that physically cannot read license plates.',
+        speakingCards: [
+          {
+            id: 'sp-6a',
+            whenToUse: 'When privacy pushback questions software-only "we do not store video" promises',
+            inA4: true,
+            examOutline: [
+              'Hardware-level privacy: low-res thermal/radar sensors that cannot capture plates',
+              'Edge-only count extraction + third-party auditability'
+            ],
+            practiceScript: 'Software promises rarely calm privacy concerns. The strongest technical safeguard is privacy by hardware—using low-resolution thermal or radar counters that physically cannot capture license plates or faces, while emitting only aggregate queue lengths over the network.'
+          }
+        ]
+      }
+    ]
+  };
+
+  function makeSeedAttempts() {
+    const now = Date.now();
+    return [
+      {
+        id: 'att-seed-1',
+        scenarioId: 'sc-2',
+        createdAt: now - 1000 * 60 * 35,
+        status: 'completed',
+        inputMode: 'voice',
+        comprehensionTimeMs: 11200,
+        waitTimeMs: 1650,
+        speakingTimeMs: 42300,
+        editedTranscript: 'You raised a solid point about year-eight replacement costs. Rather than picking one chemistry exclusively, a hybrid microgrid could pair a compact lithium bank for peak shaving with a flow battery for longer evening discharge.',
+        coachMarkdown: `【中文诊断】
+• 反应衔接很自然，先承接对方提出的第 8 年更换成本，再给出混合架构折中方案。
+• 信息量充实，若补一句“按工况分工（match each chemistry to its duty cycle）”会更有工程说服力。
+
+【原句打磨（B2+/C1）】
+• "Rather than picking one chemistry exclusively" → "Instead of treating this as an all-or-nothing choice"
+
+【同立意润色参考（约 40s）】
+"You raised a solid point about mid-life replacement costs. Instead of treating this as an all-or-nothing choice, we could match each chemistry to its duty cycle—using a compact lithium bank for fast peak shaving, and pairing it with a flow battery for multi-hour evening discharge."`,
+        scores: { content: 4, interaction: 5, language: 4 },
+        totalScore: 13,
+        followUps: [
+          { role: 'user', text: 'peak shaving 在口语里有没有更平易近人的说法？' },
+          { role: 'coach', text: '完全可以直接说 "handling short power spikes" 或 "smoothing out sudden demand peaks"，考场里既自然又不容易卡壳。' }
+        ],
+        userNote: '记住 duty cycle 这个短语，A4 卡片里可以加进去。'
+      },
+      {
+        id: 'att-seed-2',
+        scenarioId: 'sc-4',
+        createdAt: now - 1000 * 60 * 90,
+        status: 'completed',
+        inputMode: 'voice',
+        comprehensionTimeMs: 14500,
+        waitTimeMs: 2850,
+        speakingTimeMs: 36100,
+        editedTranscript: 'Yes, maintenance is a problem when TAs leave. I think we should freeze the board version for three years and write a simple test script.',
+        coachMarkdown: `【中文诊断】
+• 切入核心痛点准确，但表述偏简短（约 25 词），可以再展开一句说明新助教如何低成本接手。
+• 句式偏基础，建议用更自然的衔接词串联因果。
+
+【原句打磨（B2+/C1）】
+• "maintenance is a problem when TAs leave" → "maintenance turnover is a real trap once TAs graduate"
+
+【同立意润色参考（约 35s）】
+"Maintenance turnover is a real trap once TAs graduate. We can contain that risk by freezing one validated board revision for three years and bundling an automated calibration script, so incoming TAs only run a quick acceptance check each term."`,
+        scores: { content: 4, interaction: 3, language: 3 },
+        totalScore: 10,
+        followUps: [],
+        userNote: ''
+      }
+    ];
+  }
+
+  // Runtime state & timers
+  let state = ScenarioDrillMachine.createInitialState(SYNTHETIC_DECK, makeSeedAttempts());
+  let baselineBtnRect = null;
+  let maxDrift = { dx: 0, dy: 0 };
+  let eventLog = [];
+
+  // Timer handles
+  let revealTimer = null;
+  let rafId = null;
+  let phaseStartPerf = 0;
+  let waveInterval = null;
+  let asrTimeout = null;
+  let evalTimers = new Map();
+  let holdTimer = null;
+  let holdStartedAt = 0;
+  let isHoldingSpace = false;
+  let isHoldingPointer = false;
+  let isHoldingSpeakSpace = false;
+  let isHoldingSpeakPointer = false;
+  let pendingSwitchAction = null;
+
+  // Walkthrough definitions
+  const WALKTHROUGHS = [
+    {
+      id: 'happy',
+      name: '1. 完整演练链路',
+      desc: '走完「理解 → 150 WPM 流式显现 → 等待 ≤2s → 按住发言/松开结束 → Space 提交 → 老师评审 → 可追问态短按 Space 切下一张」。',
+      steps: [
+        { label: '① 重置到情景 1', run: () => dispatch({ type: 'SELECT_SCENARIO', scenarioId: 'sc-1' }) },
+        { label: '② 完成理解 (Space)', run: () => dispatch({ type: 'FINISH_COMPREHENDING', comprehensionTimeMs: 6200 }) },
+        { label: '③ 跳过余下显现 → 等待', run: () => dispatch({ type: 'SKIP_REVEAL' }) },
+        { label: '④ 按住开始发言 (≤2s)', run: () => dispatch({ type: 'START_SPEAKING', waitTimeMs: Math.round(performance.now() - phaseStartPerf) }) },
+        { label: '⑤ 松开结束发言 → 转写', run: () => dispatch({ type: 'STOP_SPEAKING', speakingTimeMs: Math.max(32000, Math.round(performance.now() - phaseStartPerf)) }) },
+        { label: '⑥ Space 提交评审', run: () => dispatch({ type: 'SUBMIT_EDITING' }) }
+      ]
+    },
+    {
+      id: 'interrupt',
+      name: '2. 显现防抖与提前抢话',
+      desc: '验证进入 revealing 后 300ms 防抖保护，300ms 后按住 Space 将最近一轮中止在插话那一刻、waitTimeMs=0 直入发言，松开结束。',
+      steps: [
+        { label: '① 进入情景 1', run: () => dispatch({ type: 'SELECT_SCENARIO', scenarioId: 'sc-1' }) },
+        { label: '② 开始显现 (revealing)', run: () => dispatch({ type: 'FINISH_COMPREHENDING', comprehensionTimeMs: 4000 }) },
+        { label: '③ 立刻连按 (<300ms 防抖)', run: () => dispatch({ type: 'INTERRUPT_REVEAL_TO_SPEAK', now: state.revealEnteredAt + 120 }) },
+        { label: '④ >300ms 按住抢话 (wait=0)', run: () => dispatch({ type: 'INTERRUPT_REVEAL_TO_SPEAK', now: state.revealEnteredAt + 450 }) }
+      ]
+    },
+    {
+      id: 'guards',
+      name: '3. 追问长按 vs 短按切下一张',
+      desc: '验证可追问态下：长按 Space ≥350ms 语音追问（松开转写），短按 Space <350ms 直接切到下一张情景卡。',
+      steps: [
+        { label: '① 打开历史演练 (可追问态)', run: () => dispatch({ type: 'OPEN_ATTEMPT', attemptId: 'att-seed-1' }) },
+        { label: '② 长按 ≥350ms 录追问', run: () => dispatch({ type: 'START_FOLLOWUP_RECORDING' }) },
+        { label: '③ 松手转写 → 待发送', run: () => dispatch({ type: 'FINISH_FOLLOWUP_RECORDING', transcript: 'Can you give me a more concise version under 30 seconds?' }) },
+        { label: '④ Space 发送追问', run: () => dispatch({ type: 'SEND_FOLLOWUP' }) },
+        { label: '⑤ 短按 Space → 下一张', run: () => dispatch({ type: 'NAVIGATE_ARROW', direction: 1 }) }
+      ]
+    },
+    {
+      id: 'fallback',
+      name: '4. 纯键盘与失败兜底',
+      desc: '验证纯键盘模式一步直达评审，以及语音转写失败时保留内存 WAV 与计时数据。',
+      steps: [
+        { label: '① 开启纯键盘模式', run: () => dispatch({ type: 'SET_INPUT_MODE', mode: 'text' }) },
+        { label: '② 切到情景 3 并进入等待', run: () => { dispatch({ type: 'SELECT_SCENARIO', scenarioId: 'sc-3' }); dispatch({ type: 'FINISH_COMPREHENDING' }); dispatch({ type: 'SKIP_REVEAL' }); } },
+        { label: '③ 开始键盘发言（自动聚焦）', run: () => dispatch({ type: 'START_SPEAKING', waitTimeMs: 1200 }) },
+        { label: '④ 切回语音并模拟 ASR 失败', run: () => { document.getElementById('sim-asr-fail').checked = true; dispatch({ type: 'SET_INPUT_MODE', mode: 'voice' }); dispatch({ type: 'SELECT_SCENARIO', scenarioId: 'sc-3' }); dispatch({ type: 'FINISH_COMPREHENDING' }); dispatch({ type: 'SKIP_REVEAL' }); dispatch({ type: 'START_SPEAKING', waitTimeMs: 1400 }); dispatch({ type: 'STOP_SPEAKING', speakingTimeMs: 38000 }); } }
+      ]
+    },
+    {
+      id: 'tree',
+      name: '5. 左侧树筛选与参考卡展开',
+      desc: '验证「隐藏已练习」开关、薄弱优先排序，以及等待/发言期间展开参考发言卡与训练参考稿绝不中断计时、不移动主按钮。',
+      steps: [
+        { label: '① 开启「隐藏已练习」', run: () => dispatch({ type: 'SET_HIDE_PRACTICED', value: true }) },
+        { label: '② 切为「薄弱优先」排序', run: () => dispatch({ type: 'SET_SORT', sortBy: 'weakest' }) },
+        { label: '③ 进入等待计时态', run: () => { dispatch({ type: 'SELECT_SCENARIO', scenarioId: 'sc-1' }); dispatch({ type: 'FINISH_COMPREHENDING' }); dispatch({ type: 'SKIP_REVEAL' }); } },
+        { label: '④ 计时中展开参考卡与参考稿', run: () => { dispatch({ type: 'TOGGLE_SPEAKING_DRAWER' }); dispatch({ type: 'TOGGLE_SCRIPT_CARD', cardId: 'sp-1a' }); } }
+      ]
+    }
+  ];
+  let activeWtId = WALKTHROUGHS[0].id;
+  let wtStepDone = new Set();
+
+  // DOM refs
+  const $ = id => document.getElementById(id);
+  const elDrillPane = $('drill-pane');
+  const elZoneMiddle = $('zone-middle');
+  const elBtnScrollBottom = $('btn-scroll-bottom');
+  const elMainTimer = $('main-timer');
+  const elStateDot = $('state-dot');
+  const elStateLabel = $('state-label');
+  const elFrozenBadges = $('frozen-badges');
+  const elWaveform = $('waveform');
+  const elContent = $('content-max');
+  const elBtnPrimary = $('btn-primary');
+  const elBtnPrev = $('btn-prev');
+  const elBtnNext = $('btn-next');
+  const elAuxLeft = $('aux-slot-left');
+  const elAuxRight = $('aux-slot-right');
+  const elToast = $('drill-toast');
+  const elConfirmModal = $('confirm-modal');
+
+  // Sticky auto-scroll (Agent chat style: follows new/streaming content, pauses if user scrolls up)
+  let shouldAutoScroll = true;
+  function isNearBottom() {
+    return elZoneMiddle.scrollHeight - elZoneMiddle.scrollTop - elZoneMiddle.clientHeight <= 48;
+  }
+  function updateScrollBottomButton() {
+    const hasOverflow = elZoneMiddle.scrollHeight > elZoneMiddle.clientHeight + 40;
+    const show = hasOverflow && !shouldAutoScroll && !isNearBottom();
+    elBtnScrollBottom.classList.toggle('hidden', !show);
+  }
+  function scrollMiddleToBottom(smooth = false) {
+    if (smooth) {
+      elZoneMiddle.scrollTo({ top: elZoneMiddle.scrollHeight, behavior: 'smooth' });
+    } else {
+      elZoneMiddle.scrollTop = elZoneMiddle.scrollHeight;
+    }
+    updateScrollBottomButton();
+  }
+  elZoneMiddle.addEventListener('scroll', () => {
+    shouldAutoScroll = isNearBottom();
+    updateScrollBottomButton();
+  });
+  elBtnScrollBottom.onclick = () => {
+    shouldAutoScroll = true;
+    scrollMiddleToBottom(true);
+    elDrillPane.focus({ preventScroll: true });
+  };
+
+  let toastTimer = null;
+  function showToast(msg) {
+    if (!msg) return;
+    elToast.textContent = msg;
+    elToast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => elToast.classList.remove('show'), 2200);
+  }
+
+  function logEvent(msg) {
+    const t = new Date().toTimeString().slice(0, 8);
+    eventLog.unshift(`[${t}] ${msg}`);
+    if (eventLog.length > 18) eventLog.pop();
+  }
+
+  function clearPhaseSideEffects() {
+    clearTimeout(revealTimer);
+    revealTimer = null;
+    cancelAnimationFrame(rafId);
+    rafId = null;
+    clearInterval(waveInterval);
+    waveInterval = null;
+    clearTimeout(asrTimeout);
+    asrTimeout = null;
+  }
+
+  function dispatch(action) {
+    const prevPhase = state.phase;
+    const prevScenario = state.activeScenarioId;
+    const prevAttemptId = state.activeAttemptId;
+
+    state = ScenarioDrillMachine.reducer(state, action);
+
+    if (action.type !== 'TICK_WAIT' && action.type !== 'TICK_SPEAKING' && action.type !== 'ADVANCE_REVEAL' && action.type !== 'UPDATE_DRAFT_TRANSCRIPT' && action.type !== 'UPDATE_FOLLOWUP_DRAFT' && action.type !== 'UPDATE_USER_NOTE') {
+      logEvent(state.lastAction + (state.lastGuardNote ? ` — ${state.lastGuardNote}` : ''));
+    }
+    if (state.lastGuardNote) {
+      showToast(state.lastGuardNote);
+    }
+
+    // Handle side effects on phase transitions
+    if (state.phase !== prevPhase || state.activeScenarioId !== prevScenario) {
+      onPhaseChanged(prevPhase, state.phase, prevAttemptId);
+    }
+
+    render();
+    if (state.phase === 'comprehending' && (state.phase !== prevPhase || state.activeScenarioId !== prevScenario)) {
+      elZoneMiddle.scrollTop = 0;
+      shouldAutoScroll = true;
+      updateScrollBottomButton();
+    } else if (
+      action.type === 'COACH_STREAM_CHUNK' ||
+      action.type === 'COACH_EVAL_COMPLETE' ||
+      action.type === 'FOLLOWUP_REPLY_COMPLETE' ||
+      action.type === 'SEND_FOLLOWUP' ||
+      action.type === 'SUBMIT_EDITING' ||
+      action.type === 'TRANSCRIBE_SUCCESS' ||
+      action.type === 'TRANSCRIBE_FAILED' ||
+      (state.phase !== prevPhase && ['editing', 'evaluating', 'follow_up_ready', 'follow_up_streaming'].includes(state.phase))
+    ) {
+      if (['SUBMIT_EDITING', 'SEND_FOLLOWUP', 'TRANSCRIBE_SUCCESS', 'TRANSCRIBE_FAILED'].includes(action.type)) {
+        shouldAutoScroll = true;
+      }
+      if (shouldAutoScroll) {
+        scrollMiddleToBottom(action.type === 'SEND_FOLLOWUP' || action.type === 'SUBMIT_EDITING');
+      } else {
+        updateScrollBottomButton();
+      }
+    } else {
+      updateScrollBottomButton();
+    }
+    measureMainButtonDrift();
+  }
+
+  function onPhaseChanged(prevPhase, nextPhase, prevAttemptId) {
+    clearPhaseSideEffects();
+
+    if (nextPhase === 'comprehending') {
+      phaseStartPerf = performance.now();
+    } else if (nextPhase === 'revealing') {
+      scheduleNextRevealWord();
+    } else if (nextPhase === 'waiting') {
+      phaseStartPerf = performance.now();
+      startWaitLoop();
+    } else if (nextPhase === 'speaking') {
+      phaseStartPerf = performance.now();
+      startSpeakingLoop();
+      if (state.inputMode === 'voice') startWaveform();
+      if (state.inputMode === 'text') {
+        setTimeout(() => {
+          const box = document.getElementById('live-text-input');
+          if (box) box.focus();
+        }, 20);
+      }
+    } else if (nextPhase === 'transcribing') {
+      const sc = ScenarioDrillMachine.getScenarioById(state, state.activeScenarioId);
+      const shouldFail = $('sim-asr-fail').checked;
+      asrTimeout = setTimeout(() => {
+        if (state.phase !== 'transcribing') return;
+        if (shouldFail) {
+          dispatch({ type: 'TRANSCRIBE_FAILED', error: '模拟 ASR 失败：本地服务连接超时（内存 WAV 已保留，计时无损失）' });
+        } else {
+          dispatch({ type: 'TRANSCRIBE_SUCCESS', transcript: sc.mockAsr });
+          // Explicitly keep focus on drill pane (NOT textarea) per Duolingo quick-submit contract!
+          elDrillPane.focus({ preventScroll: true });
+        }
+      }, 850);
+    } else if (nextPhase === 'evaluating') {
+      const attemptId = state.activeAttemptId;
+      if (attemptId && !evalTimers.has(attemptId)) {
+        runMockCoachEvaluation(attemptId);
+      }
+    } else if (nextPhase === 'follow_up_recording') {
+      startWaveform();
+    } else if (nextPhase === 'follow_up_draft') {
+      // Do NOT auto-focus follow-up textarea when coming from voice!
+      if (prevPhase === 'follow_up_recording') {
+        elDrillPane.focus({ preventScroll: true });
+      }
+    } else if (nextPhase === 'follow_up_streaming') {
+      const attemptId = state.activeAttemptId;
+      setTimeout(() => {
+        dispatch({
+          type: 'FOLLOWUP_REPLY_COMPLETE',
+          attemptId,
+          reply: '可以压缩成更紧凑的 25 秒版本："To balance safety with viability, we can replace a flat cap with geofenced zones—slow near schools and crossings, normal speed on wide, quiet paths." 既保留核心立意又方便临场快速输出。'
+        });
+      }, 900);
+    }
+  }
+
+  function scheduleNextRevealWord() {
+    const sc = ScenarioDrillMachine.getScenarioById(state, state.activeScenarioId);
+    const words = sc.latestTurn.text.split(/\s+/);
+    if (state.phase !== 'revealing') return;
+    const baseMs = 60000 / state.wpm;
+    const prevWord = words[state.revealedWordCount - 1] || '';
+    let mult = 1;
+    if (/[.?!]$/.test(prevWord)) mult = 2.4;
+    else if (/[,;:—]$/.test(prevWord)) mult = 1.5;
+
+    revealTimer = setTimeout(() => {
+      dispatch({ type: 'ADVANCE_REVEAL' });
+      if (state.phase === 'revealing') scheduleNextRevealWord();
+    }, state.revealedWordCount === 0 ? 120 : Math.round(baseMs * mult));
+  }
+
+  function startWaitLoop() {
+    function tick() {
+      if (state.phase !== 'waiting') return;
+      const ms = Math.round(performance.now() - phaseStartPerf);
+      state = ScenarioDrillMachine.reducer(state, { type: 'TICK_WAIT', waitTimeMs: ms });
+      renderTopTimerOnly();
+      rafId = requestAnimationFrame(tick);
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startSpeakingLoop() {
+    function tick() {
+      if (state.phase !== 'speaking') return;
+      const ms = Math.round(performance.now() - phaseStartPerf);
+      if (ms >= ScenarioDrillMachine.MAX_SPEAKING_MS) {
+        dispatch({ type: 'TICK_SPEAKING', speakingTimeMs: ms });
+        return;
+      }
+      state = ScenarioDrillMachine.reducer(state, { type: 'TICK_SPEAKING', speakingTimeMs: ms });
+      renderTopTimerOnly();
+      rafId = requestAnimationFrame(tick);
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function startWaveform() {
+    const bars = elWaveform.querySelectorAll('.wave-bar');
+    waveInterval = setInterval(() => {
+      bars.forEach(b => {
+        b.style.height = (4 + Math.floor(Math.random() * 18)) + 'px';
+      });
+    }, 90);
+  }
+
+  function runMockCoachEvaluation(attemptId) {
+    const shouldFail = $('sim-eval-fail').checked;
+    const fullMd = `【中文诊断】
+• 互动衔接：准确承接了队友的效率担忧，没有直接否定对方，而是用“分区限速”把对立转化为条件化折中，非常符合学术小组讨论的建设性策略。
+• 表达与结构：观点-方案-收益三段清晰，语速与篇幅契合 35–50s 黄金窗口。
+
+【原句打磨（B2+/C1）】
+• "might be too rigid" → "could be overly restrictive during off-peak hours"
+• "without hurting small business adoption" → "without pricing out local shops"
+
+【同立意润色参考（约 40s）】
+"I see your point about off-peak efficiency—a one-size-fits-all cap could easily discourage local shops. Instead, we could adopt geofenced speed zones: keeping robots at 6 km/h near crossings and schools, while allowing slightly faster speeds on wide, quiet corridors. That protects pedestrian comfort without undermining delivery viability."`;
+
+    let idx = 0;
+    const stepTimer = setInterval(() => {
+      idx += 42;
+      if (shouldFail && idx >= 84) {
+        clearInterval(stepTimer);
+        evalTimers.delete(attemptId);
+        dispatch({ type: 'EVAL_FAILED', attemptId });
+        return;
+      }
+      if (idx >= fullMd.length) {
+        clearInterval(stepTimer);
+        evalTimers.delete(attemptId);
+        dispatch({
+          type: 'EVAL_COMPLETE',
+          attemptId,
+          markdown: fullMd,
+          scores: { content: 5, interaction: 5, language: 4 }
+        });
+        return;
+      }
+      dispatch({ type: 'EVAL_STREAM_CHUNK', attemptId, markdown: fullMd.slice(0, idx) });
+    }, 110);
+    evalTimers.set(attemptId, stepTimer);
+  }
+
+  // Coordinate drift monitor for primary button
+  function measureMainButtonDrift() {
+    const rect = elBtnPrimary.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    if (!baselineBtnRect) {
+      baselineBtnRect = { cx, cy };
+    }
+    const dx = +(cx - baselineBtnRect.cx).toFixed(1);
+    const dy = +(cy - baselineBtnRect.cy).toFixed(1);
+    if (Math.abs(dx) > Math.abs(maxDrift.dx)) maxDrift.dx = dx;
+    if (Math.abs(dy) > Math.abs(maxDrift.dy)) maxDrift.dy = dy;
+
+    const chip = $('tele-drift');
+    const ok = Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5;
+    chip.className = 'tele-chip ' + (ok ? 'ok' : 'err');
+    chip.textContent = `主按钮漂移: Δx=${dx.toFixed(1)} Δy=${dy.toFixed(1)} (最大 ${Math.max(Math.abs(maxDrift.dx), Math.abs(maxDrift.dy)).toFixed(1)}px)`;
+  }
+
+  window.addEventListener('resize', () => {
+    baselineBtnRect = null;
+    maxDrift = { dx: 0, dy: 0 };
+    measureMainButtonDrift();
+  });
+
+  // Formatting helpers
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+  function fmtSec(ms) { return (ms / 1000).toFixed(1) + 's'; }
+  function fmtClock(ms) {
+    const s = Math.floor(ms / 1000);
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    const tenths = Math.floor((ms % 1000) / 100);
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}.${tenths}`;
+  }
+  function fmtTimeAgo(ts) {
+    const mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
+    if (mins < 1) return '刚刚';
+    if (mins < 60) return `${mins}m前`;
+    return `${Math.round(mins / 60)}h前`;
+  }
+  function waitColorClass(ms) {
+    if (ms <= 2000) return 'green';
+    if (ms <= 4000) return 'amber';
+    return 'red';
+  }
+  function speakColorClass(ms) {
+    if (ms < 30000) return '';
+    if (ms <= 60000) return 'green';
+    if (ms <= 90000) return 'amber';
+    return 'red';
+  }
+
+  const PHASE_LABELS = {
+    comprehending: ['理解中', ''],
+    revealing: ['最近一轮按语速显现中', 'blue'],
+    waiting: ['等待发言（目标 ≤ 2.0s）', 'green'],
+    speaking: ['发言计时中（目标 30–60s）', 'red'],
+    transcribing: ['语音转写中…', 'blue'],
+    editing: ['转写纠错中（扫视无误按 Space 提交）', 'amber'],
+    evaluating: ['老师 Agent 评审中…', 'blue'],
+    failed: ['评审失败（可重试）', 'red'],
+    follow_up_ready: ['可追问态 · 准备进入下一情景', 'green'],
+    follow_up_recording: ['正在录音追问（松手转写，Esc 取消）', 'red'],
+    follow_up_draft: ['追问待发送（Space 直接发送）', 'blue'],
+    follow_up_streaming: ['老师回复追问中…', 'blue'],
+  };
+
+  function renderTopTimerOnly() {
+    if (state.phase === 'waiting') {
+      elMainTimer.textContent = fmtSec(state.waitTimeMs);
+      elMainTimer.className = 'main-timer ' + waitColorClass(state.waitTimeMs);
+      elStateDot.className = 'state-dot ' + waitColorClass(state.waitTimeMs);
+    } else if (state.phase === 'speaking') {
+      elMainTimer.textContent = fmtClock(state.speakingTimeMs);
+      elMainTimer.className = 'main-timer ' + speakColorClass(state.speakingTimeMs);
+    }
+  }
+
+  function render() {
+    renderTelemetryAndInspector();
+    renderWalkthroughs();
+    renderSidebar();
+    renderTopZone();
+    renderMiddleZone();
+    renderDockZone();
+    $('wpm-select').value = String(state.wpm);
+    $('keyboard-mode').checked = state.inputMode === 'text';
+    $('sort-select').value = state.sortBy;
+    $('hide-practiced').checked = state.hidePracticed;
+  }
+
+  function renderTelemetryAndInspector() {
+    $('tele-state').textContent = `状态: ${state.phase}`;
+    const ae = document.activeElement;
+    const focusLabel = ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT')
+      ? `输入框(${ae.id || 'input'})`
+      : (ae && ae.closest('[role="dialog"]') ? 'Modal' : '演练容器');
+    $('tele-focus').textContent = `焦点: ${focusLabel}`;
+
+    const grid = $('inspector-grid');
+    grid.innerHTML = `
+      <div class="insp-kv"><span class="insp-k">phase</span><span class="insp-v">${state.phase}</span></div>
+      <div class="insp-kv"><span class="insp-k">scenario / attempt</span><span class="insp-v">${state.activeScenarioId} / ${state.activeAttemptId || 'live'}</span></div>
+      <div class="insp-kv"><span class="insp-k">input / wpm</span><span class="insp-v">${state.inputMode} · ${state.wpm}</span></div>
+      <div class="insp-kv"><span class="insp-k">wait / speak</span><span class="insp-v">${fmtSec(state.waitTimeMs)} / ${fmtSec(state.speakingTimeMs)}</span></div>
+      <div class="insp-kv"><span class="insp-k">arrow guard</span><span class="insp-v">${ScenarioDrillMachine.isArrowBlocked(state) ? 'BLOCKED' : 'OPEN'}</span></div>
+      <div class="insp-kv"><span class="insp-k">WAV in mem</span><span class="insp-v">${state.hasInMemoryWav ? 'YES' : 'NO'}</span></div>
+    `;
+    $('event-log').innerHTML = eventLog.map(l => `<div>${escapeHtml(l)}</div>`).join('') || '<div>等待交互事件…</div>';
+  }
+
+  function renderWalkthroughs() {
+    const tabs = $('wt-tabs');
+    tabs.innerHTML = WALKTHROUGHS.map(w =>
+      `<button class="drawer-tab ${w.id === activeWtId ? 'active' : ''}" data-wt="${w.id}">${w.name}</button>`
+    ).join('');
+    const cur = WALKTHROUGHS.find(w => w.id === activeWtId);
+    $('wt-desc').textContent = cur.desc;
+    $('wt-steps').innerHTML = cur.steps.map((s, i) => {
+      const key = `${cur.id}-${i}`;
+      const cls = wtStepDone.has(key) ? 'done' : '';
+      return `<button class="wt-step-btn ${cls}" data-wt-step="${i}">${s.label}</button>`;
+    }).join('');
+  }
+
+  function renderScorePieSvg(score) {
+    if (score == null) {
+      return `<svg class="score-pie" viewBox="0 0 16 16" aria-label="未演练" title="尚未演练">
+        <circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--border-strong)" stroke-width="1.3" stroke-dasharray="2.4 2.2" />
+      </svg>`;
+    }
+    const ratio = Math.max(0, Math.min(1, score / 15));
+    const color = score >= 12 ? 'var(--green)' : score >= 9 ? 'var(--amber)' : 'var(--red)';
+    const r = 3.5;
+    const circ = 2 * Math.PI * r;
+    const filled = (ratio * circ).toFixed(2);
+    return `<svg class="score-pie" viewBox="0 0 16 16" aria-label="得分 ${score}/15" title="最近得分 ${score}/15">
+      <circle cx="8" cy="8" r="7" fill="var(--bg-subtle)" stroke="${color}" stroke-opacity="0.45" stroke-width="1.1" />
+      <circle cx="8" cy="8" r="${r}" fill="none" stroke="${color}" stroke-width="7"
+        stroke-dasharray="${filled} ${circ.toFixed(2)}" transform="rotate(-90 8 8)" />
+    </svg>`;
+  }
+
+  function renderSidebar() {
+    const m = ScenarioDrillMachine.getOverviewMetrics(state);
+    const waitCls = m.avgWaitMs == null ? '' : (m.avgWaitMs <= 2000 ? 'green' : 'amber');
+    $('overview-strip').innerHTML = `
+      <div class="metric-card">
+        <div class="metric-label">已练情景</div>
+        <div class="metric-val">${m.practicedCount}/${m.totalCount}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">平均等待</div>
+        <div class="metric-val ${waitCls}">${m.avgWaitMs == null ? '—' : fmtSec(m.avgWaitMs)}</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-label">近5次均分</div>
+        <div class="metric-val">${m.avgScore5 == null ? '—' : m.avgScore5 + '/15'}</div>
+      </div>
+    `;
+
+    const visible = ScenarioDrillMachine.getVisibleScenarios(state);
+    const byStage = {
+      stage1: visible.filter(s => s.stage === 'stage1'),
+      stage2: visible.filter(s => s.stage === 'stage2'),
+    };
+    const stageNames = {
+      stage1: 'Stage 1 · Core Discussion',
+      stage2: 'Stage 2 · Extension Prompts',
+    };
+
+    let html = '';
+    for (const st of ['stage1', 'stage2']) {
+      if (!byStage[st].length) continue;
+      html += `<div class="stage-group"><div class="stage-heading">${stageNames[st]}</div>`;
+      for (const sc of byStage[st]) {
+        const isActive = sc.id === state.activeScenarioId;
+        const atts = ScenarioDrillMachine.getAttemptsForScenario(state, sc.id);
+        const completed = atts.filter(a => a.status === 'completed');
+        const latest = completed[0];
+        const expanded = state.expandedScenarioIds.includes(sc.id) || isActive;
+        const stars = '★'.repeat(sc.likelihood) + '☆'.repeat(5 - sc.likelihood);
+
+        html += `<div class="card-node ${isActive ? 'active' : ''}">
+          <div class="card-row" data-select-scenario="${sc.id}">
+            <div class="card-row-top">
+              <div class="card-title-wrap">
+                ${renderScorePieSvg(latest ? latest.totalScore : null)}
+                <span class="card-name">${escapeHtml(sc.title)}</span>
+              </div>
+              <span class="card-stars" title="可能性 ${sc.likelihood}/5">${stars}</span>
+            </div>
+            <div class="card-meta">
+              <span>${atts.length}次</span>
+              ${latest
+                ? `<span>等 ${fmtSec(latest.waitTimeMs)}</span><span class="badge-done">${latest.totalScore}/15</span>`
+                : `<span class="badge-new">未演练</span>`}
+              ${atts.length ? `<span style="margin-left:auto;" data-toggle-expand="${sc.id}">${expanded ? '▾' : '▸'}</span>` : ''}
+            </div>
+          </div>`;
+
+        if (expanded && atts.length) {
+          html += `<div class="attempts-list">`;
+          for (const a of atts) {
+            const sel = a.id === state.activeAttemptId ? 'selected' : '';
+            const stCls = a.status === 'evaluating' ? 'eval-running' : a.status === 'failed' ? 'eval-failed' : '';
+            const rightText = a.status === 'evaluating' ? '评审中…' : a.status === 'failed' ? '失败' : `${a.totalScore}/15`;
+            html += `<div class="attempt-row ${sel} ${stCls}" data-open-attempt="${a.id}">
+              <span>${fmtTimeAgo(a.createdAt)} · 等${fmtSec(a.waitTimeMs)} / 说${Math.round(a.speakingTimeMs/1000)}s</span>
+              <span>${rightText}</span>
+            </div>`;
+          }
+          html += `</div>`;
+        }
+        html += `</div>`;
+      }
+      html += `</div>`;
+    }
+    $('tree-scroll').innerHTML = html || '<div style="padding:16px;color:var(--text-muted);text-align:center;">所有情景卡均已练习完成</div>';
+  }
+
+  function renderTopZone() {
+    const [label, dotCls] = PHASE_LABELS[state.phase] || [state.phase, ''];
+    elStateLabel.textContent = label;
+    elStateDot.className = 'state-dot ' + dotCls;
+
+    if (state.phase === 'comprehending' || state.phase === 'revealing') {
+      elMainTimer.textContent = '0.0s';
+      elMainTimer.className = 'main-timer muted';
+    } else if (state.phase === 'waiting') {
+      elMainTimer.textContent = fmtSec(state.waitTimeMs);
+      elMainTimer.className = 'main-timer ' + waitColorClass(state.waitTimeMs);
+      elStateDot.className = 'state-dot ' + waitColorClass(state.waitTimeMs);
+    } else if (state.phase === 'speaking') {
+      elMainTimer.textContent = fmtClock(state.speakingTimeMs);
+      elMainTimer.className = 'main-timer ' + speakColorClass(state.speakingTimeMs);
+    } else {
+      elMainTimer.textContent = fmtClock(state.speakingTimeMs);
+      elMainTimer.className = 'main-timer';
+    }
+
+    // Frozen badges
+    let badges = '';
+    if (['speaking', 'transcribing', 'editing', 'evaluating', 'failed', 'follow_up_ready', 'follow_up_recording', 'follow_up_draft', 'follow_up_streaming'].includes(state.phase)) {
+      badges += `<span class="f-badge ${waitColorClass(state.waitTimeMs)}">等待 ${fmtSec(state.waitTimeMs)}</span>`;
+    }
+    if (['transcribing', 'editing', 'evaluating', 'failed', 'follow_up_ready', 'follow_up_recording', 'follow_up_draft', 'follow_up_streaming'].includes(state.phase)) {
+      badges += `<span class="f-badge ${speakColorClass(state.speakingTimeMs)}">发言 ${fmtSec(state.speakingTimeMs)}</span>`;
+    }
+    const curAtt = state.activeAttemptId ? state.attempts.find(a => a.id === state.activeAttemptId) : null;
+    if (curAtt && curAtt.totalScore != null) {
+      badges += `<span class="f-badge">总分 ${curAtt.totalScore}/15</span>`;
+    }
+    elFrozenBadges.innerHTML = badges;
+
+    const waveActive = (state.phase === 'speaking' && state.inputMode === 'voice') || state.phase === 'follow_up_recording';
+    elWaveform.className = 'waveform' + (waveActive ? ' active' : '');
+  }
+
+  function renderMiddleZone() {
+    const sc = ScenarioDrillMachine.getScenarioById(state, state.activeScenarioId);
+    const curAtt = state.activeAttemptId ? state.attempts.find(a => a.id === state.activeAttemptId) : null;
+
+    // 1. Background + Earlier Turns
+    let html = `
+      <div class="card-panel">
+        <div class="panel-header">
+          <span class="panel-title">情景背景与前序讨论</span>
+          <span style="font-size:11.5px;color:var(--text-muted);">${sc.stage === 'stage1' ? 'Stage 1' : 'Stage 2'} · 可能性 ${sc.likelihood}/5</span>
+        </div>
+        <h2 class="scenario-h1">${escapeHtml(sc.title)}</h2>
+        <p class="scenario-bg">${escapeHtml(sc.background)}</p>
+        ${sc.earlierTurns.map(t => `
+          <div class="turn-bubble">
+            <div class="turn-speaker">${escapeHtml(t.speaker)}</div>
+            <div>${escapeHtml(t.text)}</div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    // 2. Latest Turn & 3. Recommended Speaking Cards (Progressive disclosure: hidden during comprehending)
+    const words = sc.latestTurn.text.split(/\s+/);
+    if (state.phase !== 'comprehending') {
+      const shownWords = words.slice(0, state.revealedWordCount);
+      const isTruncated = state.revealInterrupted && state.revealedWordCount < words.length;
+      const shown = shownWords.join(' ') + (isTruncated ? ' —' : '');
+      const headerRight = state.phase === 'revealing'
+        ? `<span style="font-size:12.5px;color:var(--text-muted);font-family:var(--mono);">${state.revealedWordCount}/${words.length}</span>`
+        : (isTruncated ? `<span style="font-size:12px;color:var(--amber);">已插话中止</span>` : '');
+      html += `
+        <div class="latest-turn-panel">
+          <div class="panel-header">
+            <span class="panel-title">最近一轮讨论 · ${escapeHtml(sc.latestTurn.speaker)}</span>
+            ${headerRight}
+          </div>
+          <div class="latest-turn-text">
+            ${escapeHtml(shown)}${state.phase === 'revealing' ? '<span class="reveal-cursor"></span>' : ''}
+          </div>
+        </div>
+      `;
+
+      // 3. Recommended Speaking Cards (Default collapsed, 2-level progressive)
+      html += `
+        <div class="speaking-drawer">
+          <button class="speaking-toggle" id="btn-toggle-speaking">
+            <span>参考发言卡片 (${sc.speakingCards.length})</span>
+            <span>${state.speakingDrawerOpen ? '收起 ▴' : '展开 ▾'}</span>
+          </button>
+          ${state.speakingDrawerOpen ? `
+            <div class="speaking-list">
+              ${sc.speakingCards.map(card => {
+                const scriptOpen = state.openScriptCardIds.includes(card.id);
+                return `
+                  <div class="sp-card">
+                    <div class="sp-card-head">
+                      <span class="sp-when">When to use: ${escapeHtml(card.whenToUse)}</span>
+                      ${card.inA4 ? '<span class="a4-badge">已入 A4</span>' : ''}
+                    </div>
+                    <ul class="sp-bullets">
+                      ${card.examOutline.map(b => `<li>${escapeHtml(b)}</li>`).join('')}
+                    </ul>
+                    <button class="sp-script-btn" data-toggle-script="${card.id}">
+                      ${scriptOpen ? '收起参考稿' : '展开参考稿'}
+                    </button>
+                    ${scriptOpen ? `<div class="sp-script-box">${escapeHtml(card.practiceScript)}</div>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    // 4. Phase-specific interaction panel (keyboard speaking / editing / coach feedback & follow-up)
+    if (state.phase === 'speaking' && state.inputMode === 'text') {
+      html += `
+        <div class="card-panel">
+          <div class="panel-header"><span class="panel-title">键盘作答</span></div>
+          <textarea id="live-text-input" class="editor-area" placeholder="Type your response in English... (Enter 提交)">${escapeHtml(state.draftTranscript)}</textarea>
+        </div>
+      `;
+    } else if (state.phase === 'transcribing') {
+      html += `
+        <div class="card-panel">
+          <div class="panel-header"><span class="panel-title">语音转写中</span></div>
+          <div style="color:var(--text-secondary);">正在转写录音…</div>
+        </div>
+      `;
+    } else if (state.phase === 'editing') {
+      html += `
+        <div class="card-panel">
+          <div class="panel-header">
+            <span class="panel-title">转写文本</span>
+          </div>
+          ${state.asrError ? `
+            <div class="error-banner">
+              <span>${escapeHtml(state.asrError)}</span>
+              ${state.hasInMemoryWav ? `<button class="btn-sm" id="btn-retry-asr">重试转写</button>` : ''}
+            </div>
+          ` : ''}
+          <textarea id="edit-transcript-input" class="editor-area" placeholder="点击可修改错词">${escapeHtml(state.draftTranscript)}</textarea>
+        </div>
+      `;
+    } else if (['evaluating', 'failed', 'follow_up_ready', 'follow_up_recording', 'follow_up_draft', 'follow_up_streaming'].includes(state.phase) && curAtt) {
+      html += `
+        <div class="card-panel">
+          <div class="panel-header">
+            <span class="panel-title">本次作答</span>
+            <button class="btn-sm" id="btn-redrill">重新演练</button>
+          </div>
+          <div style="font-size:15px;color:var(--text-primary);background:var(--bg-subtle);padding:10px 14px;border-radius:7px;">
+            ${escapeHtml(curAtt.editedTranscript)}
+          </div>
+        </div>
+      `;
+
+      html += `<div class="card-panel">
+        <div class="panel-header">
+          <span class="panel-title">老师评审</span>
+          ${state.phase === 'evaluating' ? '<span style="font-size:12.5px;color:var(--accent);">生成中…</span>' : ''}
+        </div>`;
+
+      if (state.phase === 'failed') {
+        html += `<div class="error-banner"><span>评审生成失败</span></div>`;
+      } else {
+        if (curAtt.scores) {
+          html += `<div class="score-row">
+            <span class="score-pill total">总分 ${curAtt.totalScore}/15</span>
+            <span class="score-pill">内容 ${curAtt.scores.content}/5</span>
+            <span class="score-pill">互动 ${curAtt.scores.interaction}/5</span>
+            <span class="score-pill">语言 ${curAtt.scores.language}/5</span>
+          </div>`;
+        }
+        html += `<div class="coach-md">${escapeHtml(curAtt.coachMarkdown || '正在分析你的发言…')}</div>`;
+      }
+
+      if (['follow_up_ready', 'follow_up_recording', 'follow_up_draft', 'follow_up_streaming'].includes(state.phase)) {
+        if (curAtt.followUps.length) {
+          html += `<div class="followup-thread">
+            ${curAtt.followUps.map(f => `<div class="fu-msg ${f.role}">${escapeHtml(f.text)}</div>`).join('')}
+          </div>`;
+        }
+        html += `
+          <div class="fu-input-row">
+            <textarea id="followup-input" class="fu-textarea" placeholder="输入追问，Enter 发送">${escapeHtml(state.followUpDraft)}</textarea>
+            <input id="usernote-input" class="usernote-input" type="text" placeholder="随手记：记一个想带进考场的短语…" value="${escapeHtml(curAtt.userNote || '')}" />
+          </div>
+        `;
+      }
+      html += `</div>`;
+    }
+
+    // Preserve textarea focus/selection if user is actively typing in it
+    const activeId = document.activeElement?.id;
+    const isTypingField = ['live-text-input', 'edit-transcript-input', 'followup-input', 'usernote-input'].includes(activeId);
+    if (!isTypingField) {
+      elContent.innerHTML = html;
+      bindMiddleZoneEvents();
+    } else {
+      // Only update non-input parts if needed; keep active input untouched to never break typing
+    }
+  }
+
+  function bindMiddleZoneEvents() {
+    const btnSp = $('btn-toggle-speaking');
+    if (btnSp) btnSp.onclick = () => dispatch({ type: 'TOGGLE_SPEAKING_DRAWER' });
+
+    elContent.querySelectorAll('[data-toggle-script]').forEach(btn => {
+      btn.onclick = () => dispatch({ type: 'TOGGLE_SCRIPT_CARD', cardId: btn.dataset.toggleScript });
+    });
+
+    const btnRetryAsr = $('btn-retry-asr');
+    if (btnRetryAsr) btnRetryAsr.onclick = () => {
+      $('sim-asr-fail').checked = false;
+      dispatch({ type: 'RETRY_TRANSCRIBE' });
+    };
+
+    const btnRedrill = $('btn-redrill');
+    if (btnRedrill) btnRedrill.onclick = () => dispatch({ type: 'REDRILL_CURRENT' });
+
+    const liveInput = $('live-text-input');
+    if (liveInput) {
+      liveInput.oninput = e => dispatch({ type: 'UPDATE_DRAFT_TRANSCRIPT', text: e.target.value });
+      liveInput.onkeydown = e => handleTextareaKeydown(e, () => {
+        dispatch({ type: 'STOP_SPEAKING', text: liveInput.value, speakingTimeMs: Math.round(performance.now() - phaseStartPerf) });
+      });
+    }
+
+    const editInput = $('edit-transcript-input');
+    if (editInput) {
+      editInput.oninput = e => dispatch({ type: 'UPDATE_DRAFT_TRANSCRIPT', text: e.target.value });
+      editInput.onkeydown = e => handleTextareaKeydown(e, () => dispatch({ type: 'SUBMIT_EDITING' }));
+    }
+
+    const fuInput = $('followup-input');
+    if (fuInput) {
+      fuInput.oninput = e => {
+        state = ScenarioDrillMachine.reducer(state, { type: 'UPDATE_FOLLOWUP_DRAFT', text: e.target.value });
+        renderDockZone();
+        renderTelemetryAndInspector();
+      };
+      fuInput.onkeydown = e => handleTextareaKeydown(e, () => {
+        if (fuInput.value.trim()) {
+          fuInput.blur();
+          dispatch({ type: 'SEND_FOLLOWUP', text: fuInput.value });
+        }
+      });
+    }
+
+    const noteInput = $('usernote-input');
+    if (noteInput) {
+      noteInput.oninput = e => {
+        state = ScenarioDrillMachine.reducer(state, { type: 'UPDATE_USER_NOTE', note: e.target.value });
+      };
+      noteInput.onkeydown = e => {
+        if (e.key === 'Escape') { e.preventDefault(); noteInput.blur(); elDrillPane.focus({ preventScroll: true }); renderTelemetryAndInspector(); }
+      };
+    }
+  }
+
+  function handleTextareaKeydown(e, onSubmit) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.target.blur();
+      elDrillPane.focus({ preventScroll: true });
+      renderTelemetryAndInspector();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.target.blur();
+      onSubmit();
+    }
+  }
+
+  function renderDockZone() {
+    const blocked = ScenarioDrillMachine.isArrowBlocked(state);
+    const hasPrev = !!ScenarioDrillMachine.getNeighborScenarioId(state, -1);
+    const hasNext = !!ScenarioDrillMachine.getNeighborScenarioId(state, 1);
+
+    elBtnPrev.disabled = blocked || !hasPrev;
+    elBtnNext.disabled = blocked || !hasNext;
+
+    const highlightNext = state.phase === 'follow_up_ready';
+    elBtnNext.className = 'nav-btn' + (highlightNext ? ' highlight-next' : '');
+    elBtnNext.innerHTML = highlightNext
+      ? '下一个 <span class="kbd">Space</span>'
+      : '下一个 <span class="kbd">→</span>';
+
+    // Primary button config (fixed 268x48px, 0px drift)
+    elBtnPrimary.disabled = false;
+    elBtnPrimary.className = 'primary-btn';
+    elAuxLeft.innerHTML = '';
+    elAuxRight.innerHTML = '';
+
+    switch (state.phase) {
+      case 'comprehending':
+        elBtnPrimary.innerHTML = '完成理解 <span class="kbd">Space</span>';
+        break;
+      case 'revealing':
+        elBtnPrimary.innerHTML = state.inputMode === 'voice'
+          ? '按住提前发言 <span class="kbd">按住 Space</span>'
+          : '提前切入发言 <span class="kbd">Space</span>';
+        elAuxRight.innerHTML = '<button class="aux-btn" id="aux-skip">跳过显现</button>';
+        $('aux-skip').onclick = () => dispatch({ type: 'SKIP_REVEAL' });
+        break;
+      case 'waiting':
+        elBtnPrimary.innerHTML = state.inputMode === 'voice'
+          ? '按住发言 <span class="kbd">按住 Space</span>'
+          : '开始发言 <span class="kbd">Space</span>';
+        break;
+      case 'speaking':
+        elBtnPrimary.className = 'primary-btn recording';
+        elBtnPrimary.innerHTML = state.inputMode === 'voice'
+          ? '松开结束发言'
+          : '提交评审 <span class="kbd">Enter</span>';
+        break;
+      case 'transcribing':
+        elBtnPrimary.disabled = true;
+        elBtnPrimary.innerHTML = '转写中…';
+        elAuxRight.innerHTML = '<button class="aux-btn" id="aux-cancel-asr">取消 <span class="kbd" style="background:var(--bg-subtle);border-color:var(--border-strong);color:var(--text-secondary);">Esc</span></button>';
+        $('aux-cancel-asr').onclick = () => dispatch({ type: 'CANCEL_TRANSCRIBING' });
+        break;
+      case 'editing':
+        elBtnPrimary.innerHTML = '提交评审 <span class="kbd">Space</span>';
+        elAuxLeft.innerHTML = '<button class="aux-btn" id="aux-discard">重录</button>';
+        $('aux-discard').onclick = () => dispatch({ type: 'DISCARD_EDITING' });
+        break;
+      case 'evaluating':
+        elBtnPrimary.disabled = true;
+        elBtnPrimary.innerHTML = '评审中…';
+        break;
+      case 'failed':
+        elBtnPrimary.innerHTML = '重试评审 <span class="kbd">Space</span>';
+        break;
+      case 'follow_up_ready':
+        elBtnPrimary.className = 'primary-btn secondary-hold';
+        elBtnPrimary.innerHTML = '按住语音追问 <span class="kbd">长按 Space</span>';
+        break;
+      case 'follow_up_recording':
+        elBtnPrimary.className = 'primary-btn secondary-hold holding';
+        elBtnPrimary.innerHTML = '松开结束追问';
+        break;
+      case 'follow_up_draft':
+        elBtnPrimary.innerHTML = '发送追问 <span class="kbd">Space</span>';
+        elAuxLeft.innerHTML = '<button class="aux-btn" id="aux-clear-fu">清空</button>';
+        $('aux-clear-fu').onclick = () => dispatch({ type: 'CLEAR_FOLLOWUP_DRAFT' });
+        break;
+      case 'follow_up_streaming':
+        elBtnPrimary.disabled = true;
+        elBtnPrimary.innerHTML = '回复中…';
+        break;
+    }
+  }
+
+  // Primary button tap action (non-hold phases)
+  function triggerPrimaryTap() {
+    switch (state.phase) {
+      case 'comprehending':
+        dispatch({ type: 'FINISH_COMPREHENDING', comprehensionTimeMs: Math.round(performance.now() - phaseStartPerf) });
+        break;
+      case 'revealing':
+        if (state.inputMode === 'text') dispatch({ type: 'INTERRUPT_REVEAL_TO_SPEAK' });
+        break;
+      case 'waiting':
+        if (state.inputMode === 'text') dispatch({ type: 'START_SPEAKING', waitTimeMs: Math.round(performance.now() - phaseStartPerf) });
+        break;
+      case 'speaking':
+        if (state.inputMode === 'text') dispatch({ type: 'STOP_SPEAKING', speakingTimeMs: Math.round(performance.now() - phaseStartPerf) });
+        break;
+      case 'editing':
+        dispatch({ type: 'SUBMIT_EDITING' });
+        break;
+      case 'failed':
+        dispatch({ type: 'RETRY_EVAL' });
+        break;
+      case 'follow_up_draft':
+        dispatch({ type: 'SEND_FOLLOWUP' });
+        break;
+    }
+  }
+
+  function startVoiceSpeakHold() {
+    if (state.inputMode !== 'voice') return false;
+    if (state.phase === 'waiting') {
+      dispatch({ type: 'START_SPEAKING', waitTimeMs: Math.round(performance.now() - phaseStartPerf) });
+      return state.phase === 'speaking';
+    }
+    if (state.phase === 'revealing') {
+      dispatch({ type: 'INTERRUPT_REVEAL_TO_SPEAK' });
+      return state.phase === 'speaking';
+    }
+    return false;
+  }
+
+  function finishVoiceSpeakHold() {
+    if (state.phase === 'speaking' && state.inputMode === 'voice') {
+      dispatch({ type: 'STOP_SPEAKING', speakingTimeMs: Math.round(performance.now() - phaseStartPerf) });
+    }
+  }
+
+  elBtnPrimary.addEventListener('pointerdown', e => {
+    if (elBtnPrimary.disabled) return;
+    if (state.inputMode === 'voice' && (state.phase === 'waiting' || state.phase === 'revealing')) {
+      e.preventDefault();
+      if (startVoiceSpeakHold()) {
+        isHoldingSpeakPointer = true;
+        try { elBtnPrimary.setPointerCapture(e.pointerId); } catch {}
+      }
+      return;
+    }
+    if (state.phase === 'follow_up_ready') {
+      e.preventDefault();
+      isHoldingPointer = true;
+      holdStartedAt = performance.now();
+      holdTimer = setTimeout(() => {
+        if (isHoldingPointer && state.phase === 'follow_up_ready') {
+          dispatch({ type: 'START_FOLLOWUP_RECORDING' });
+        }
+      }, ScenarioDrillMachine.LONG_PRESS_MS);
+    }
+  });
+
+  function endPointerHold(cancelled) {
+    if (isHoldingSpeakPointer) {
+      isHoldingSpeakPointer = false;
+      finishVoiceSpeakHold();
+      return;
+    }
+    if (!isHoldingPointer) return;
+    isHoldingPointer = false;
+    clearTimeout(holdTimer);
+    if (state.phase === 'follow_up_recording') {
+      if (cancelled) {
+        dispatch({ type: 'CANCEL_FOLLOWUP_RECORDING', reason: '拖离按钮' });
+      } else {
+        dispatch({ type: 'FINISH_FOLLOWUP_RECORDING', transcript: 'How can I make that compromise sound more concise in 25 seconds?' });
+      }
+    } else if (state.phase === 'follow_up_ready' && !cancelled) {
+      showToast('按住按钮语音追问，短按 Space 可切下一张');
+    }
+  }
+  elBtnPrimary.addEventListener('pointerup', () => endPointerHold(false));
+  elBtnPrimary.addEventListener('pointercancel', () => endPointerHold(true));
+  elBtnPrimary.addEventListener('pointerleave', () => {
+    if (isHoldingPointer) endPointerHold(true);
+  });
+  elBtnPrimary.addEventListener('click', () => {
+    if (state.phase === 'follow_up_ready' || state.phase === 'follow_up_recording') return;
+    if (state.inputMode === 'voice' && (state.phase === 'waiting' || state.phase === 'revealing' || state.phase === 'speaking')) return;
+    triggerPrimaryTap();
+  });
+
+  // Global window.blur cancels/stops active hold recording safely
+  window.addEventListener('blur', () => {
+    if (isHoldingSpeakSpace || isHoldingSpeakPointer) {
+      isHoldingSpeakSpace = false;
+      isHoldingSpeakPointer = false;
+      finishVoiceSpeakHold();
+    }
+    isHoldingSpace = false;
+    isHoldingPointer = false;
+    clearTimeout(holdTimer);
+    if (state.phase === 'follow_up_recording') {
+      dispatch({ type: 'CANCEL_FOLLOWUP_RECORDING', reason: '窗口失焦' });
+    }
+  });
+
+  // DSH 4-Guard Local Keyboard Handler
+  document.addEventListener('keydown', e => {
+    // Guard 1: IME composing
+    if (e.isComposing || e.keyCode === 229) return;
+    // Guard 2: Modifier keys
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Guard 3: Foreground Modal
+    if (document.querySelector('[role="dialog"][aria-modal="true"]:not(.hidden)') && !elConfirmModal.classList.contains('hidden')) {
+      if (e.key === 'Escape') { e.preventDefault(); closeConfirmModal(); }
+      return;
+    }
+    // Guard 4: Editable elements or native interactive controls
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+
+    if (e.key === 'Escape') {
+      if (state.phase === 'transcribing') { e.preventDefault(); dispatch({ type: 'CANCEL_TRANSCRIBING' }); }
+      else if (state.phase === 'follow_up_recording') { e.preventDefault(); isHoldingSpace = false; clearTimeout(holdTimer); dispatch({ type: 'CANCEL_FOLLOWUP_RECORDING', reason: 'Esc' }); }
+      else if (state.phase === 'follow_up_draft') { e.preventDefault(); dispatch({ type: 'CLEAR_FOLLOWUP_DRAFT' }); }
+      return;
+    }
+
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (e.repeat) return;
+      dispatch({ type: 'NAVIGATE_ARROW', direction: -1 });
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (e.repeat) return;
+      dispatch({ type: 'NAVIGATE_ARROW', direction: 1 });
+      return;
+    }
+
+    if (e.code === 'Space' || e.key === ' ') {
+      // Prevent native button double-activation if a non-primary button has focus
+      if (tag === 'BUTTON' && e.target !== elBtnPrimary) return;
+      e.preventDefault();
+      if (e.repeat) return;
+
+      if (state.inputMode === 'voice' && (state.phase === 'waiting' || state.phase === 'revealing')) {
+        if (startVoiceSpeakHold()) {
+          isHoldingSpeakSpace = true;
+        }
+        return;
+      }
+
+      if (state.phase === 'follow_up_ready') {
+        isHoldingSpace = true;
+        holdStartedAt = performance.now();
+        holdTimer = setTimeout(() => {
+          if (isHoldingSpace && state.phase === 'follow_up_ready') {
+            dispatch({ type: 'START_FOLLOWUP_RECORDING' });
+          }
+        }, ScenarioDrillMachine.LONG_PRESS_MS);
+        return;
+      }
+      triggerPrimaryTap();
+    }
+  });
+
+  document.addEventListener('keyup', e => {
+    if (e.code === 'Space' || e.key === ' ') {
+      if (isHoldingSpeakSpace) {
+        e.preventDefault();
+        isHoldingSpeakSpace = false;
+        finishVoiceSpeakHold();
+        return;
+      }
+      if (isHoldingSpace) {
+        e.preventDefault();
+        isHoldingSpace = false;
+        clearTimeout(holdTimer);
+        if (state.phase === 'follow_up_recording') {
+          dispatch({ type: 'FINISH_FOLLOWUP_RECORDING', transcript: 'Could you rewrite my opening sentence to sound more natural?' });
+        } else if (state.phase === 'follow_up_ready') {
+          dispatch({ type: 'NAVIGATE_ARROW', direction: 1 });
+        }
+      }
+    }
+  });
+
+  // Theme management: follow system by default, one-click toggle dark <-> light
+  const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const elBtnTheme = $('btn-theme-toggle');
+  function getEffectiveTheme() {
+    const attr = document.documentElement.getAttribute('data-theme');
+    if (attr === 'dark' || attr === 'light') return attr;
+    return mqDark.matches ? 'dark' : 'light';
+  }
+  function updateThemeButton() {
+    const eff = getEffectiveTheme();
+    const isSystem = !document.documentElement.getAttribute('data-theme');
+    elBtnTheme.textContent = eff === 'dark' ? '☀ 亮色' : '☾ 暗色';
+    elBtnTheme.title = isSystem
+      ? `当前跟随系统（${eff === 'dark' ? '暗色' : '亮色'}），点击切换`
+      : `当前手动${eff === 'dark' ? '暗色' : '亮色'}，点击切换`;
+  }
+  elBtnTheme.onclick = () => {
+    const next = getEffectiveTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    updateThemeButton();
+    elDrillPane.focus({ preventScroll: true });
+  };
+  mqDark.addEventListener('change', () => {
+    if (!document.documentElement.getAttribute('data-theme')) updateThemeButton();
+  });
+  updateThemeButton();
+
+  // Track focus changes in telemetry
+  document.addEventListener('focusin', () => renderTelemetryAndInspector());
+
+  // Navigation & Sidebar Events
+  elBtnPrev.onclick = () => dispatch({ type: 'NAVIGATE_ARROW', direction: -1 });
+  elBtnNext.onclick = () => dispatch({ type: 'NAVIGATE_ARROW', direction: 1 });
+
+  $('wpm-select').onchange = e => dispatch({ type: 'SET_WPM', wpm: Number(e.target.value) });
+  $('keyboard-mode').onchange = e => dispatch({ type: 'SET_INPUT_MODE', mode: e.target.checked ? 'text' : 'voice' });
+  $('sort-select').onchange = e => dispatch({ type: 'SET_SORT', sortBy: e.target.value });
+  $('hide-practiced').onchange = e => dispatch({ type: 'SET_HIDE_PRACTICED', value: e.target.checked });
+
+  function requestSwitchWithConfirm(action) {
+    if (ScenarioDrillMachine.isArrowBlocked(state)) {
+      pendingSwitchAction = action;
+      elConfirmModal.classList.remove('hidden');
+      $('confirm-cancel').focus();
+      renderTelemetryAndInspector();
+      return;
+    }
+    dispatch(action);
+  }
+  function closeConfirmModal() {
+    pendingSwitchAction = null;
+    elConfirmModal.classList.add('hidden');
+    elDrillPane.focus({ preventScroll: true });
+    renderTelemetryAndInspector();
+  }
+  $('confirm-cancel').onclick = closeConfirmModal;
+  $('confirm-ok').onclick = () => {
+    const act = pendingSwitchAction;
+    closeConfirmModal();
+    if (act) dispatch(act);
+  };
+
+  $('tree-scroll').addEventListener('click', e => {
+    const toggleEl = e.target.closest('[data-toggle-expand]');
+    if (toggleEl) {
+      e.stopPropagation();
+      dispatch({ type: 'TOGGLE_SCENARIO_EXPAND', scenarioId: toggleEl.dataset.toggleExpand });
+      return;
+    }
+    const attEl = e.target.closest('[data-open-attempt]');
+    if (attEl) {
+      e.stopPropagation();
+      requestSwitchWithConfirm({ type: 'OPEN_ATTEMPT', attemptId: attEl.dataset.openAttempt });
+      return;
+    }
+    const scEl = e.target.closest('[data-select-scenario]');
+    if (scEl) {
+      const id = scEl.dataset.selectScenario;
+      if (id === state.activeScenarioId && !state.activeAttemptId) return;
+      requestSwitchWithConfirm({ type: 'SELECT_SCENARIO', scenarioId: id });
+    }
+  });
+
+  // Walkthrough Drawer Events
+  $('wt-tabs').addEventListener('click', e => {
+    const btn = e.target.closest('[data-wt]');
+    if (!btn) return;
+    activeWtId = btn.dataset.wt;
+    renderWalkthroughs();
+  });
+  $('wt-steps').addEventListener('click', e => {
+    const btn = e.target.closest('[data-wt-step]');
+    if (!btn) return;
+    const idx = Number(btn.dataset.wtStep);
+    const cur = WALKTHROUGHS.find(w => w.id === activeWtId);
+    cur.steps[idx].run();
+    wtStepDone.add(`${cur.id}-${idx}`);
+    renderWalkthroughs();
+    elDrillPane.focus({ preventScroll: true });
+  });
+
+  $('btn-toggle-drawer').onclick = () => {
+    const d = $('proto-drawer');
+    d.classList.toggle('hidden');
+    $('btn-toggle-drawer').textContent = d.classList.contains('hidden') ? '显示引导/状态面板' : '隐藏引导/状态面板';
+    // Reset baseline when user manually toggles prototype drawer (external to DSH viewport)
+    baselineBtnRect = null;
+    maxDrift = { dx: 0, dy: 0 };
+    measureMainButtonDrift();
+  };
+
+  $('btn-reset-all').onclick = () => {
+    clearPhaseSideEffects();
+    evalTimers.forEach(t => clearInterval(t));
+    evalTimers.clear();
+    $('sim-asr-fail').checked = false;
+    $('sim-eval-fail').checked = false;
+    wtStepDone.clear();
+    eventLog = [];
+    baselineBtnRect = null;
+    maxDrift = { dx: 0, dy: 0 };
+    state = ScenarioDrillMachine.createInitialState(SYNTHETIC_DECK, makeSeedAttempts());
+    logEvent('PROTOTYPE RESET');
+    render();
+    if (state.phase === 'comprehending' && (state.phase !== prevPhase || state.activeScenarioId !== prevScenario)) {
+      elZoneMiddle.scrollTop = 0;
+      shouldAutoScroll = true;
+      updateScrollBottomButton();
+    } else if (
+      action.type === 'COACH_STREAM_CHUNK' ||
+      action.type === 'COACH_EVAL_COMPLETE' ||
+      action.type === 'FOLLOWUP_REPLY_COMPLETE' ||
+      action.type === 'SEND_FOLLOWUP' ||
+      action.type === 'SUBMIT_EDITING' ||
+      action.type === 'TRANSCRIBE_SUCCESS' ||
+      action.type === 'TRANSCRIBE_FAILED' ||
+      (state.phase !== prevPhase && ['editing', 'evaluating', 'follow_up_ready', 'follow_up_streaming'].includes(state.phase))
+    ) {
+      if (['SUBMIT_EDITING', 'SEND_FOLLOWUP', 'TRANSCRIBE_SUCCESS', 'TRANSCRIBE_FAILED'].includes(action.type)) {
+        shouldAutoScroll = true;
+      }
+      if (shouldAutoScroll) {
+        scrollMiddleToBottom(action.type === 'SEND_FOLLOWUP' || action.type === 'SUBMIT_EDITING');
+      } else {
+        updateScrollBottomButton();
+      }
+    } else {
+      updateScrollBottomButton();
+    }
+    measureMainButtonDrift();
+    elDrillPane.focus({ preventScroll: true });
+  };
+
+  // Boot
+  phaseStartPerf = performance.now();
+  logEvent('PROTOTYPE READY · Press Space or click walkthrough steps');
+  render();
+  measureMainButtonDrift();
+  elDrillPane.focus({ preventScroll: true });
+})();
+</script>
+</body>
+</html>
