@@ -1,3 +1,6 @@
 exam sources/past exams
 exam sources/current exam
 local-prep/
+__pycache__/
+*.py[cod]
+

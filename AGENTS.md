@@ -11,3 +11,8 @@ Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+### Scenario Deck preparation
+
+Load `.agents/skills/gd-deck-prep/SKILL.md` (`gd-deck-prep`) whenever bootstrapping, expanding, revising, validating, or A4-compiling a Scenario Deck under `local-prep/<deck-id>/`.
+
