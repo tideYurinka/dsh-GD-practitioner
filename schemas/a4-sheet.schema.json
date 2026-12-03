@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tideYurinka/dsh-GD-practitioner/schemas/a4-sheet.schema.json",
+  "title": "A4SheetManifest",
+  "description": "Ordered selection manifest in local-prep/<deck-id>/a4-sheet.yaml for compiling a single-sided A4 Exam Outline sheet with a filtered static external-reference footer legend.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["deckId", "title", "sections"],
+  "properties": {
+    "deckId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notesPolicy": {
+      "type": "string"
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "speakingCardIds"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "speakingCardIds": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]*$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

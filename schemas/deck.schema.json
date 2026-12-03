@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tideYurinka/dsh-GD-practitioner/schemas/deck.schema.json",
+  "title": "ScenarioDeck",
+  "description": "Metadata, stage rules, rubric descriptors, and zero-conversion source catalog for a Scenario Deck in local-prep/<deck-id>/deck.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "cardLanguage",
+    "strictExamLanguage",
+    "stages",
+    "rubric",
+    "sourceCatalog"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Unique deck directory slug under local-prep/<deck-id>/."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cardLanguage": {
+      "type": "string",
+      "minLength": 2,
+      "description": "ISO language code for card content (e.g. 'en')."
+    },
+    "strictExamLanguage": {
+      "type": "boolean",
+      "description": "When true with cardLanguage='en', any CJK character anywhere in the deck is rejected."
+    },
+    "focusSourceId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Optional sourceCatalog id representing the user's assigned packet source."
+    },
+    "notes": {
+      "type": "string"
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/stageDefinition"
+      }
+    },
+    "rubric": {
+      "$ref": "#/$defs/rubricDefinition"
+    },
+    "sourceCatalog": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/sourceEntry"
+      }
+    }
+  },
+  "$defs": {
+    "stageDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "description"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "targetDurationMinutes": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "rubricDefinition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxTotalScore", "dimensions"],
+      "properties": {
+        "maxTotalScore": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "dimensions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "label", "maxScore", "band5Summary"],
+            "properties": {
+              "key": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxScore": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "band5Summary": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "sourceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "tag", "kind", "label"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^[A-Z0-9]{1,4}$",
+          "description": "Static zero-conversion bracket code without brackets: 'M' / 'A'..'Z' for packet texts, '1'..'99' for external references. Never renumber once assigned."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["main", "assigned_source", "peer_source", "external"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "spokenCitation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Natural spoken attribution phrase used in practiceScript."
+        },
+        "a4Legend": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Compact single-line citation + core figure note rendered in the A4 sheet footer legend for external references."
+        },
+        "verificationNote": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Local-only verification source and key empirical facts."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "const": "external" } }
+          },
+          "then": {
+            "required": ["spokenCitation", "a4Legend", "verificationNote"],
+            "properties": {
+              "tag": { "pattern": "^[1-9][0-9]*$" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

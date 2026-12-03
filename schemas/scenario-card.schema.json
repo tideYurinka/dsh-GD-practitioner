@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tideYurinka/dsh-GD-practitioner/schemas/scenario-card.schema.json",
+  "title": "ScenarioCard",
+  "description": "A single discussion scenario YAML file under local-prep/<deck-id>/scenarios/<scenario-id>.yaml embedding its recommended Speaking Cards.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "order",
+    "title",
+    "stage",
+    "sourcePerspective",
+    "likelihood",
+    "background",
+    "latestTurn",
+    "speakingCards"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "description": "Stable scenario identifier within the deck. Keep unchanged across edits to preserve DrillAttempt bindings."
+    },
+    "order": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "1-based default sequence order across the deck."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "sourcePerspective": {
+      "type": "string",
+      "enum": ["core", "peer", "cross", "open"]
+    },
+    "sourceRefs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      },
+      "uniqueItems": true
+    },
+    "likelihood": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "likelihoodReason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "background": {
+      "type": "string",
+      "minLength": 1
+    },
+    "priorTurns": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/discussionTurn"
+      }
+    },
+    "latestTurn": {
+      "$ref": "#/$defs/discussionTurn"
+    },
+    "speakingCards": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/speakingCard"
+      }
+    }
+  },
+  "$defs": {
+    "discussionTurn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["speaker", "text"],
+      "properties": {
+        "speaker": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "speakingCard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "moveType",
+        "whenToUse",
+        "sourceRefs",
+        "examOutline",
+        "practiceScript"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "moveType": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{1,31}$",
+          "description": "Open snake_case conversational move tag (e.g. open_summary, agree_extend, challenge_politely, clarify_term, rescue_peer, bridge_perspective, ask_probe, time_transition). Distinct across sibling cards."
+        },
+        "whenToUse": {
+          "type": "string",
+          "pattern": "^@\\s+[^\\r\\n]+\\s*(?:→|->)\\s*\\[[^\\]\\s]{1,4}\\]\\s+[^\\r\\n]+$",
+          "description": "Single-line Style A telegraphic trigger: '@ <trigger> -> [+]/[?]/[~]/[=] <action>', zero first-person pronouns."
+        },
+        "sourceRefs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        "examOutline": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Flat list of explicitly quoted Style A telegraphic bullet strings using [M]/[A].. and [1]/[2].. tags; zero first-person scripting."
+        },
+        "practiceScript": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "estimatedSeconds"],
+          "properties": {
+            "text": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Listener-friendly Style 3A short-sentence spoken reference response; zero em-dashes ('—' or '--'); physically excluded from A4 export."
+            },
+            "estimatedSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 150,
+              "description": "Estimated spoken duration in seconds (hard ceiling <= 150s; no lower hard floor)."
+            }
+          }
+        }
+      }
+    }
+  }
+}
