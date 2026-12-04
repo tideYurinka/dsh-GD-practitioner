@@ -59,10 +59,12 @@ describe('Host deck browsing seam', () => {
       id: 'sample-deck',
       cardLanguage: 'en',
       scenarioCount: 2,
+      maxTotalScore: 15,
     })
 
     const overview = await ctx.gdPractice.getDeckOverview('sample-deck', signal)
     expect(DeckOverviewSchema.safeParse(overview).success).toBe(true)
+    expect(overview.deck.maxTotalScore).toBe(15)
     expect(overview.stages.map(stage => stage.id)).toEqual(['stage1', 'stage2'])
     expect(overview.scenarios.map(scenario => scenario.id)).toEqual([
       'sc-01-opening-summary',
@@ -246,10 +248,13 @@ describe('Host deck browsing seam', () => {
 
     expect(decorated).toEqual(descriptors)
     expect(descriptors).toEqual([
+      'gdPractice/deleteDrillAttempt',
       'gdPractice/followAttemptStream',
+      'gdPractice/followStore',
       'gdPractice/getAttemptDetail',
       'gdPractice/getDeckOverview',
       'gdPractice/getScenarioDetail',
+      'gdPractice/listAttempts',
       'gdPractice/listDecks',
       'gdPractice/releaseAttemptHandle',
       'gdPractice/reloadDecks',
@@ -258,8 +263,10 @@ describe('Host deck browsing seam', () => {
       'gdPractice/submitDrillAttempt',
       'gdPractice/updateAttemptNote',
     ])
-    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(11)
+    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(14)
     expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followAttemptStream'))
+      .toMatchObject({ mode: 'stream' })
+    expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followStore'))
       .toMatchObject({ mode: 'stream' })
     expect(ctx.typert.local.get('gdPractice/listDecks')).toBeDefined()
     expect(ctx.typert.getPackage('@local/dsh-gd-practitioner', 'host')).toBeDefined()

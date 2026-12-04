@@ -154,6 +154,7 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
     reloadDecks: base.reloadDecks,
     getDeckOverview: base.getDeckOverview,
     getScenarioDetail: base.getScenarioDetail,
+    listAttempts: base.listAttempts,
     async submitDrillAttempt(input) {
       if (submitFailures > 0) {
         submitFailures -= 1
@@ -182,6 +183,13 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
     async releaseAttemptHandle(attemptId) {
       released.push(attemptId)
       return false
+    },
+    async deleteDrillAttempt(attemptId) {
+      attempts.delete(attemptId)
+      return true
+    },
+    followStore(deckId, followSignal) {
+      return base.followStore(deckId, followSignal)
     },
     async getAttemptDetail(attemptId) {
       const attempt = attempts.get(attemptId)
@@ -582,6 +590,31 @@ describe('Scenario Drill attempt review', () => {
     expect(screen.queryByTestId('gd-review-panel')).not.toBeInTheDocument()
     expect(screen.queryByTestId('gd-follow-up')).not.toBeInTheDocument()
     expect(screen.getByTestId('gd-primary')).toHaveTextContent('Reading done')
+  })
+
+  it('closes a deleted attempt as terminal instead of offering a dead retry', async () => {
+    const scripted = await mount()
+    submitTurn()
+    const panel = await screen.findByTestId('gd-review-panel')
+
+    await act(async () => {
+      scripted.stream('attempt-1').push({
+        type: 'attempt',
+        attempt: {
+          ...attemptOf(scripted.submitted[0] as SubmitDrillAttempt, 'attempt-1'),
+          status: 'failed',
+          failureReason: 'deleted',
+        },
+      })
+      scripted.stream('attempt-1').close()
+      await Promise.resolve()
+    })
+
+    expect(panel).toHaveAttribute('data-status', 'failed')
+    expect(screen.getByRole('alert')).toHaveTextContent('This attempt was deleted.')
+    expect(screen.queryByTestId('gd-retry')).not.toBeInTheDocument()
+    expect(screen.getByTestId('gd-primary')).toBeDisabled()
+    expect(screen.getByTestId('gd-primary')).toHaveTextContent('Attempt deleted')
   })
 
   it('resumes a dropped stream on retry instead of stranding the panel', async () => {

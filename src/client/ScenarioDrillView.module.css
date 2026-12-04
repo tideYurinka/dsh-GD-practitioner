@@ -243,6 +243,260 @@
   font: var(--dsw-font-xxs-12);
 }
 
+.overviewStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.metric {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.metric[data-tone='green'] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.metric[data-tone='amber'] {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.treeControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.controlLabel {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.hideToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.treeItem {
+  margin-bottom: 2px;
+}
+
+.scenarioRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scenarioRow .scenarioButton {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.expandButton,
+.deleteButton {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.expandSpacer {
+  flex: 0 0 auto;
+  width: 15px;
+}
+
+.expandButton:hover,
+.deleteButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.deleteButton {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.scorePie {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.scorePieTrack {
+  fill: none;
+  stroke: var(--dsw-alias-border-l2);
+  stroke-width: 1.5;
+}
+
+.scorePie[data-practiced='false'] .scorePieTrack {
+  stroke-dasharray: 2 2;
+}
+
+.scorePieWedge {
+  stroke: none;
+}
+
+.scorePie[data-tone='green'] .scorePieWedge {
+  fill: var(--dsw-alias-state-success-primary);
+}
+
+.scorePie[data-tone='amber'] .scorePieWedge {
+  fill: var(--dsw-alias-state-warn-primary);
+}
+
+.scorePie[data-tone='red'] .scorePieWedge {
+  fill: var(--dsw-alias-state-error-primary);
+}
+
+.attemptList {
+  margin: 2px 0 6px;
+  padding: 0 0 0 6px;
+  list-style: none;
+  border-left: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.attemptRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.attemptButton,
+.attemptSummary {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.attemptButton:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.attemptTime {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.attemptMeta,
+.attemptScore {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.attemptBadge {
+  padding: 0 4px;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.attemptBadge[data-status='completed'] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.attemptBadge[data-status='failed'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.attemptBadge[data-status='submitting'] {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.archivedGroup {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.archivedToggle {
+  width: 100%;
+  padding: 4px 6px;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-strong-12);
+  text-align: left;
+}
+
+.archivedToggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+.modal {
+  display: flex;
+  max-width: 360px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 0;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-panel);
+}
+
+.modalTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-s-strong-14);
+}
+
+.modalMessage {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.modalActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.secondaryButton,
+.dangerButton {
+  padding: 6px 12px;
+  border-radius: var(--dsw-radius-sm);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.secondaryButton {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dangerButton {
+  background: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-bg-layer-1);
+}
+
 .detailPane {
   display: flex;
   flex-direction: column;
@@ -778,6 +1032,12 @@
 .voiceAction:focus-visible,
 .deckSelect:focus-visible,
 .scenarioButton:focus-visible,
+.expandButton:focus-visible,
+.deleteButton:focus-visible,
+.attemptButton:focus-visible,
+.archivedToggle:focus-visible,
+.secondaryButton:focus-visible,
+.dangerButton:focus-visible,
 .drawerToggle:focus-visible,
 .scriptToggle:focus-visible,
 .navButton:focus-visible,

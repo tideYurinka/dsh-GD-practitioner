@@ -40,6 +40,12 @@ const HOST_MODEL: TypertPackageModel = {
         },
         {
           kind: 'method',
+          name: 'listAttempts',
+          signature: 'listAttempts(input: ListAttempts, signal: AbortSignal): Promise<AttemptList>',
+          summary: "Read one deck's recent Drill Attempts, newest first and bounded.",
+        },
+        {
+          kind: 'method',
           name: 'submitDrillAttempt',
           signature: 'submitDrillAttempt(input: SubmitDrillAttempt, signal: AbortSignal): Promise<DrillAttempt>',
           summary: 'Persist one Drill Attempt and start its isolated Coach Agent evaluation.',
@@ -58,9 +64,21 @@ const HOST_MODEL: TypertPackageModel = {
         },
         {
           kind: 'method',
+          name: 'deleteDrillAttempt',
+          signature: 'deleteDrillAttempt(attemptId: string, signal: AbortSignal): Promise<boolean>',
+          summary: 'Delete one Drill Attempt record, keeping the native Session log.',
+        },
+        {
+          kind: 'method',
           name: 'followAttemptStream',
           signature: 'followAttemptStream(attemptId: string, signal: AbortSignal): AsyncIterable<AttemptStreamEvent>',
           summary: 'Stream live review Markdown and terminal snapshots of one attempt.',
+        },
+        {
+          kind: 'method',
+          name: 'followStore',
+          signature: 'followStore(deckId: string, signal: AbortSignal): AsyncIterable<StoreEvent>',
+          summary: 'Stream attempt pages and deck reload hints for one deck.',
         },
       ],
       types: [],

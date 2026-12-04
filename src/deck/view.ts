@@ -22,6 +22,8 @@ export const DeckSummarySchema = z.strictObject({
   title: z.string(),
   cardLanguage: z.string(),
   scenarioCount: z.number().int().min(0),
+  /** Rubric ceiling the tree scales its score icons against. */
+  maxTotalScore: z.number().int().min(1),
 })
 
 /** One deck stage definition as the browser displays it. */

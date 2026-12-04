@@ -18,7 +18,7 @@ describe('Client Remote adapter', () => {
       listDecks: async (): Promise<RemoteResult<DeckList>> => ({ ok: true, value: EMPTY_LIST }),
       reloadDecks: async (): Promise<RemoteResult<DeckList>> => ({ ok: true, value: EMPTY_LIST }),
       getDeckOverview: async (): Promise<RemoteResult<DeckOverview>> =>
-        (({ ok: true, value: { deck: { id: 'deck-1', title: 'Deck', cardLanguage: 'en', scenarioCount: 0 }, stages: [], scenarios: [], warnings: [] } })),
+        (({ ok: true, value: { deck: { id: 'deck-1', title: 'Deck', cardLanguage: 'en', scenarioCount: 0, maxTotalScore: 15 }, stages: [], scenarios: [], warnings: [] } })),
       getScenarioDetail: async (): Promise<RemoteResult<ScenarioDetail>> => ({
         ok: true,
         value: {
@@ -40,6 +40,27 @@ describe('Client Remote adapter', () => {
       scenario: { id: 'sc-1' },
     })
     expect(ensureMounted).toHaveBeenCalledTimes(4)
+  })
+
+  it('unwraps attempt pages and disposes the store stream after it stops', async () => {
+    const dispose = vi.fn()
+    const ctx = contextOf({
+      listAttempts: async (): Promise<RemoteResult<{ attempts: never[] }>> => ({ ok: true, value: { attempts: [] } }),
+      followStore: () => ({
+        async *[Symbol.asyncIterator]() {
+          yield { type: 'decks-reloaded' }
+        },
+        dispose,
+      }),
+    })
+    const api = createRemoteApi(ctx, async () => async () => {})
+
+    await expect(api.listAttempts({ deckId: 'deck-1' })).resolves.toEqual({ attempts: [] })
+
+    const events: unknown[] = []
+    for await (const event of api.followStore('deck-1')) events.push(event)
+    expect(events).toEqual([{ type: 'decks-reloaded' }])
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 
   it('rejects with the Host Remote failure unchanged', async () => {

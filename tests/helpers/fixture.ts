@@ -5,9 +5,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type {
   AttemptDetail,
+  AttemptList,
   AttemptStreamEvent,
   DrillAttempt,
   FollowUpStreamEvent,
+  StoreEvent,
   SubmitDrillAttempt,
 } from '../../src/attempt/model'
 import { createRemoteApi, type GdPracticeApi } from '../../src/client/api'
@@ -46,8 +48,17 @@ export function nodeDeckSource(root: string): DeckSource {
   }
 }
 
+/**
+ * A cached, reloadable API over a real fixture directory. Attempts and their
+ * live feed live in memory so two views can share one seam.
+ */
+export interface FileBackedApi extends GdPracticeApi {
+  /** Store one attempt as another tab would, and push the new page to followers. */
+  putAttempt(attempt: DrillAttempt): void
+}
+
 /** A cached, reloadable API over a real fixture directory. */
-export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
+export function fileBackedApi(root: string, decksRoot: string): FileBackedApi {
   let catalog: Promise<DeckCatalog> | undefined
   const scan = (): Promise<DeckCatalog> => loadDecks(nodeDeckSource(root), decksRoot)
   const current = (): Promise<DeckCatalog> => {
@@ -55,13 +66,19 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
     return catalog
   }
   const attempts = new Map<string, DrillAttempt>()
+  const store = new StoreFeed(() => [...attempts.values()])
+  const page = (deckId: string): AttemptList => ({
+    attempts: store.page().filter(attempt => attempt.deckId === deckId),
+  })
   return {
     async listDecks() {
       return toDeckList(await current())
     },
     async reloadDecks() {
       catalog = scan()
-      return toDeckList(await catalog)
+      const list = toDeckList(await catalog)
+      store.reload()
+      return list
     },
     async getDeckOverview(deckId) {
       const loaded = await current()
@@ -77,9 +94,14 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
       if (scenario === undefined) throw new Error(`scenario "${scenarioId}" is not in deck "${deckId}"`)
       return toScenarioDetail(deck, scenario.card)
     },
+    async listAttempts(input) {
+      const rows = newestFirst([...attempts.values()].filter(attempt => attempt.deckId === input.deckId))
+      return { attempts: input.limit === undefined ? rows : rows.slice(0, input.limit) }
+    },
     async submitDrillAttempt(input: SubmitDrillAttempt) {
       const attempt = attemptFromSubmission(input, await current())
       attempts.set(attempt.id, attempt)
+      store.publish()
       return attempt
     },
     async retryDrillAttempt(attemptId) {
@@ -87,10 +109,16 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
       if (currentAttempt === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
       const next: DrillAttempt = { ...currentAttempt, status: 'submitting', failureReason: undefined }
       attempts.set(attemptId, next)
+      store.publish()
       return next
     },
     async releaseAttemptHandle() {
       return false
+    },
+    async deleteDrillAttempt(attemptId) {
+      if (!attempts.delete(attemptId)) throw new Error(`attempt "${attemptId}" is not stored`)
+      store.publish()
+      return true
     },
     async getAttemptDetail(attemptId: string): Promise<AttemptDetail> {
       const attempt = attempts.get(attemptId)
@@ -115,6 +143,75 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
       // by the evaluation seam backed by the real Host service.
       return
     },
+    followStore(deckId, signal) {
+      return store.follow(deckId, page(deckId), signal)
+    },
+    putAttempt(attempt) {
+      attempts.set(attempt.id, attempt)
+      store.publish()
+    },
+  }
+}
+
+/** Newest-first attempt page, matching the Host ordering. */
+function newestFirst(rows: readonly DrillAttempt[]): DrillAttempt[] {
+  return rows
+    .map((attempt, index) => ({ attempt, index }))
+    .sort((left, right) => right.attempt.createdAt.localeCompare(left.attempt.createdAt) || right.index - left.index)
+    .map(row => row.attempt)
+}
+
+/** One live deck feed over the in-memory attempt map, mirroring `followStore`. */
+class StoreFeed {
+  private readonly followers = new Set<{ deckId: string; listener: (event: StoreEvent) => void }>()
+
+  constructor(private readonly rows: () => readonly DrillAttempt[]) {}
+
+  page(): DrillAttempt[] {
+    return newestFirst(this.rows())
+  }
+
+  publish(): void {
+    for (const follower of [...this.followers]) {
+      const attempts = this.page().filter(attempt => attempt.deckId === follower.deckId)
+      follower.listener({ type: 'attempts', attempts })
+    }
+  }
+
+  reload(): void {
+    for (const follower of [...this.followers]) follower.listener({ type: 'decks-reloaded' })
+  }
+
+  async *follow(deckId: string, initial: AttemptList, signal?: AbortSignal): AsyncIterable<StoreEvent> {
+    const queue: StoreEvent[] = [{ type: 'attempts', attempts: initial.attempts }]
+    let wake: (() => void) | undefined
+    let closed = false
+    const listener = (event: StoreEvent): void => {
+      queue.push(event)
+      wake?.()
+      wake = undefined
+    }
+    const abort = (): void => {
+      closed = true
+      wake?.()
+      wake = undefined
+    }
+    const follower = { deckId, listener }
+    this.followers.add(follower)
+    signal?.addEventListener('abort', abort, { once: true })
+    try {
+      while (!closed) {
+        while (queue.length > 0) {
+          const next = queue.shift()
+          if (next !== undefined) yield next
+        }
+        if (closed) break
+        await new Promise<void>((resolve) => { wake = resolve })
+      }
+    } finally {
+      this.followers.delete(follower)
+      signal?.removeEventListener('abort', abort)
+    }
   }
 }
 
@@ -174,6 +271,12 @@ export function remoteBackedApi(backing: GdPracticeApi): { api: GdPracticeApi; m
         getDeckOverview: (deckId: string) => ok(() => backing.getDeckOverview(deckId)),
         getScenarioDetail: (deckId: string, scenarioId: string) =>
           ok(() => backing.getScenarioDetail(deckId, scenarioId)),
+        listAttempts: (input: Parameters<GdPracticeApi['listAttempts']>[0]) => ok(() => backing.listAttempts(input)),
+        deleteDrillAttempt: (attemptId: string) => ok(() => backing.deleteDrillAttempt(attemptId)),
+        followStore: (deckId: string, signal?: AbortSignal) => {
+          const iterable = backing.followStore(deckId, signal)
+          return { [Symbol.asyncIterator]: () => iterable[Symbol.asyncIterator](), dispose: () => {} }
+        },
       },
     },
   } as unknown as Context

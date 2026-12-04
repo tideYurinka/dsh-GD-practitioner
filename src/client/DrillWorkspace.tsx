@@ -58,6 +58,7 @@ export interface DrillVoice {
 const FAILURE_KEYS: Record<string, ViewKey> = {
   [ATTEMPT_FAILURE_REASONS.hostRestarted]: 'review.reason.hostRestarted',
   [ATTEMPT_FAILURE_REASONS.coachError]: 'review.reason.coachError',
+  [ATTEMPT_FAILURE_REASONS.deleted]: 'review.reason.deleted',
 }
 
 export interface DrillWorkspaceProps {
@@ -553,7 +554,12 @@ export function DrillWorkspace({
           : { label: t('action.submit'), run: submit }
       case 'transcribing': return { label: t('action.transcribing'), run: undefined }
       case 'editing': return { label: t('action.submit'), run: submit }
-      case 'failed': return { label: t('action.retryReview'), run: onRetry }
+      // A deleted attempt has nothing left to retry; the dock keeps its fixed
+      // slot so the other states never shift.
+      case 'failed':
+        return onRetry === undefined
+          ? { label: t('action.deleted'), run: undefined }
+          : { label: t('action.retryReview'), run: onRetry }
       case 'follow_up_ready':
         return { label: t('action.holdToAsk'), run: () => { followUp.startQuestion() } }
       default: return { label: t('action.submitted'), run: undefined }
@@ -701,6 +707,7 @@ export function DrillWorkspace({
   const waveLive = recording && (state.phase === 'speaking' || state.phase === 'waiting' || state.phase === 'revealing')
   const showWave = waveLive || (state.inputMode === 'voice' && state.phase === 'transcribing')
   const primaryDisabled = state.phase === 'transcribing' || state.phase === 'evaluating'
+    || (state.phase === 'failed' && onRetry === undefined)
 
   return (
     <section
@@ -913,14 +920,18 @@ export function DrillWorkspace({
                         {attempt.failure !== undefined && FAILURE_KEYS[attempt.failure] === undefined
                           ? <p className={styles.reviewFailureDetail}>{attempt.failure}</p>
                           : null}
-                        <button
-                          type="button"
-                          className={styles.retryButton}
-                          data-testid="gd-retry"
-                          onClick={() => { onRetry?.() }}
-                        >
-                          {t('review.retry')}
-                        </button>
+                        {onRetry === undefined
+                          ? null
+                          : (
+                            <button
+                              type="button"
+                              className={styles.retryButton}
+                              data-testid="gd-retry"
+                              onClick={() => { onRetry?.() }}
+                            >
+                              {t('review.retry')}
+                            </button>
+                          )}
                       </div>
                     )
                     : attempt.markdown === ''

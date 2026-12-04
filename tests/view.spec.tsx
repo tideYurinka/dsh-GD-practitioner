@@ -211,13 +211,16 @@ describe('Scenario Drill browse view', () => {
       reloadDecks: () => Promise.resolve({ decks: [], warnings: [] }),
       getDeckOverview: () => Promise.reject(new Error('unused')),
       getScenarioDetail: () => Promise.reject(new Error('unused')),
+      listAttempts: () => Promise.resolve({ attempts: [] }),
       submitDrillAttempt: () => Promise.reject(new Error('unused')),
       retryDrillAttempt: () => Promise.reject(new Error('unused')),
       releaseAttemptHandle: () => Promise.resolve(false),
+      deleteDrillAttempt: () => Promise.reject(new Error('unused')),
       getAttemptDetail: () => Promise.reject(new Error('unused')),
       sendFollowUp: async function* () {},
       updateAttemptNote: () => Promise.reject(new Error('unused')),
       followAttemptStream: async function* () {},
+      followStore: async function* () {},
     }
     render(<ScenarioDrillView sessionId="test-session" api={failing} t={enT} />)
 

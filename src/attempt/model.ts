@@ -76,10 +76,32 @@ export const SubmitDrillAttemptSchema = z.strictObject({
   latestTurnRevealedText: z.string(),
 })
 
+/** Rows a plain attempt read returns unless the caller asks for fewer. */
+export const ATTEMPT_LIST_LIMIT = 20
+
+/** Bounded read of one deck's attempt history. */
+export const ListAttemptsSchema = z.strictObject({
+  deckId: z.string().min(1),
+  limit: z.number().int().min(1).max(100).optional(),
+})
+
+/** One bounded attempt page, newest first. */
+export const AttemptListSchema = z.strictObject({
+  attempts: z.array(DrillAttemptSchema),
+})
+
+/** What one deck's store followers receive: a fresh page, or "the decks moved". */
+export const StoreEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('attempts'), attempts: z.array(DrillAttemptSchema) }),
+  z.strictObject({ type: z.literal('decks-reloaded') }),
+])
+
 /** Failure codes the Host persists on a failed Drill Attempt; both faces render them. */
 export const ATTEMPT_FAILURE_REASONS = {
   hostRestarted: 'host_restarted',
   coachError: 'coach_error',
+  /** Terminal frame handed to a live follower when the user deleted the record. */
+  deleted: 'deleted',
 } as const
 
 /** One live stream publication for a Drill Attempt. */
@@ -130,3 +152,6 @@ export type FollowUpMessage = z.infer<typeof FollowUpMessageSchema>
 export type AttemptDetail = z.infer<typeof AttemptDetailSchema>
 export type SendFollowUp = z.infer<typeof SendFollowUpSchema>
 export type FollowUpStreamEvent = z.infer<typeof FollowUpStreamEventSchema>
+export type ListAttempts = z.infer<typeof ListAttemptsSchema>
+export type AttemptList = z.infer<typeof AttemptListSchema>
+export type StoreEvent = z.infer<typeof StoreEventSchema>

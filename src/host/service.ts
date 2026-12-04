@@ -18,13 +18,17 @@ import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typer
 import type { Config } from '../config'
 import {
   ATTEMPT_FAILURE_REASONS,
+  ATTEMPT_LIST_LIMIT,
   MAX_ATTEMPT_NOTE_CHARS,
   type AttemptDetail,
+  type AttemptList,
   type AttemptStatus,
   type AttemptStreamEvent,
   type DrillAttempt,
   type FollowUpMessage,
   type FollowUpStreamEvent,
+  type ListAttempts,
+  type StoreEvent,
   type SubmitDrillAttempt,
 } from '../attempt/model'
 import { loadDecks, type DeckCatalog, type DeckSource, type LoadedDeck, type LoadedScenario } from '../deck/loader'
@@ -92,6 +96,8 @@ export class GdPracticeService extends TypertRemoteService {
   private readonly followUps = new Map<string, FollowUpRun>()
   /** One in-flight resume per attempt, so two quick questions cannot wake it twice. */
   private readonly followUpOpens = new Map<string, Promise<FollowUpRun>>()
+  /** One deck scoped listener per open `followStore` subscription. */
+  private readonly storeFollowers = new Map<(event: StoreEvent) => void, string>()
   private cwd: Promise<string> | undefined
 
   /** Resolves when the attempt table is open and startup recovery finished. */
@@ -117,6 +123,13 @@ export class GdPracticeService extends TypertRemoteService {
       const domain = await this.domain
       return async () => { await domain.close() }
     }, 'gd-practitioner: attempt domain')
+    // One durable write emits exactly one change, so every attempt mutation
+    // (submit, completion, note, deletion, startup recovery) reaches followers
+    // without the writers knowing a stream exists.
+    ctx.effect(() => ctx.on('domain/changed', (change) => {
+      if (change.domain !== GD_PRACTICE_DOMAIN.name || change.table !== 'attempts') return
+      this.publishStore()
+    }), 'gd-practitioner: attempt store changes')
   }
 
   /** List loadable decks; the first call scans, later calls reuse the cached scan. */
@@ -131,7 +144,9 @@ export class GdPracticeService extends TypertRemoteService {
   async reloadDecks(signal: AbortSignal): Promise<DeckList> {
     signal.throwIfAborted()
     this.catalog = undefined
-    return toDeckList(await this.ensureCatalog())
+    const list = toDeckList(await this.ensureCatalog())
+    this.publishDecksReloaded()
+    return list
   }
 
   /** Read the stages, scenario summaries, and warnings of one deck. */
@@ -147,6 +162,21 @@ export class GdPracticeService extends TypertRemoteService {
     signal.throwIfAborted()
     const deck = await this.requireDeck(deckId)
     return toScenarioDetail(deck, this.requireScenario(deck, scenarioId).card)
+  }
+
+  /**
+   * Read one deck's recent Drill Attempts, newest first. Bounded so a long
+   * history can never flood a browser tab or an Agent turn.
+   *
+   * @param input - deck id and an optional row bound.
+   * @param signal - call cancellation.
+   * @returns the bounded page.
+   */
+  @Remote
+  async listAttempts(input: ListAttempts, signal: AbortSignal): Promise<AttemptList> {
+    signal.throwIfAborted()
+    const store = await this.attempts
+    return { attempts: store.list(input.deckId, input.limit ?? ATTEMPT_LIST_LIMIT) }
   }
 
   /**
@@ -530,6 +560,45 @@ export class GdPracticeService extends TypertRemoteService {
   }
 
   /**
+   * Delete one Drill Attempt for the user. Any live Coach Agent handle is
+   * disposed first and only the `storageDomain` record is removed: the native
+   * Session log stays intact, so the record can never be resurrected by a
+   * `turn/end` that lands after the delete.
+   *
+   * @param attemptId - attempt to remove.
+   * @param signal - call cancellation.
+   * @returns `true` once the record is gone.
+   */
+  @Remote
+  async deleteDrillAttempt(attemptId: string, signal: AbortSignal): Promise<boolean> {
+    signal.throwIfAborted()
+    const store = await this.attempts
+    const current = store.get(attemptId)
+    if (current === undefined) throw attemptNotFound(attemptId)
+    const run = this.runs.get(attemptId)
+    if (run !== undefined) {
+      // A tab still watching this attempt needs a terminal frame, or it would
+      // sit on "reviewing" forever once the record is gone. Retiring the run
+      // first also stops a late `turn/end` from re-persisting a deleted row.
+      run.status = 'failed'
+      this.publish(run, {
+        type: 'attempt',
+        attempt: {
+          ...current,
+          status: 'failed',
+          failureReason: ATTEMPT_FAILURE_REASONS.deleted,
+          lastActiveAt: new Date().toISOString(),
+        },
+      })
+      run.finish()
+      await this.disposeRun(run)
+      this.runs.delete(attemptId)
+    }
+    await store.remove(attemptId)
+    return true
+  }
+
+  /**
    * Stream one attempt's live review Markdown and terminal snapshot. The
    * trailing JSON block is stripped from every published Markdown frame, and a
    * late subscriber receives the accumulated review before live deltas.
@@ -581,6 +650,70 @@ export class GdPracticeService extends TypertRemoteService {
       run.listeners.delete(listener)
       signal.removeEventListener('abort', abort)
     }
+  }
+
+  /**
+   * Keep one browser tab or outer host session in step with a deck: every
+   * attempt mutation pushes a fresh bounded page, and every deck reload pushes
+   * a hint to re-read the deck itself. The first frame is the current page, so
+   * a subscriber that joins mid-flight never renders stale history.
+   *
+   * @param deckId - deck whose attempts are followed.
+   * @param signal - cancellation of this subscription only.
+   * @yields the current attempt page, then one frame per change.
+   */
+  @Remote({ mode: 'stream' })
+  async *followStore(deckId: string, signal: AbortSignal): AsyncIterable<StoreEvent> {
+    const store = await this.attempts
+    signal.throwIfAborted()
+    const queue: StoreEvent[] = []
+    let wake: (() => void) | undefined
+    let closed = false
+    const listener = (event: StoreEvent): void => {
+      queue.push(event)
+      wake?.()
+      wake = undefined
+    }
+    const abort = (): void => {
+      closed = true
+      wake?.()
+      wake = undefined
+    }
+    this.storeFollowers.set(listener, deckId)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      yield { type: 'attempts', attempts: store.list(deckId, ATTEMPT_LIST_LIMIT) }
+      while (!closed) {
+        while (queue.length > 0) {
+          const next = queue.shift()
+          if (next !== undefined) yield next
+        }
+        if (closed) break
+        await new Promise<void>((resolve) => { wake = resolve })
+      }
+    } finally {
+      this.storeFollowers.delete(listener)
+      signal.removeEventListener('abort', abort)
+    }
+  }
+
+  /** Push a fresh attempt page to every follower; snapshots make coalescing safe. */
+  private publishStore(): void {
+    if (this.storeFollowers.size === 0) return
+    void (async () => {
+      try {
+        const store = await this.attempts
+        for (const [listener, deckId] of [...this.storeFollowers]) {
+          listener({ type: 'attempts', attempts: store.list(deckId, ATTEMPT_LIST_LIMIT) })
+        }
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`gd-practitioner: publishing the attempt store failed: ${String(error)}`)
+      }
+    })()
+  }
+
+  private publishDecksReloaded(): void {
+    for (const listener of [...this.storeFollowers.keys()]) listener({ type: 'decks-reloaded' })
   }
 
   private createRun(): AttemptRun {

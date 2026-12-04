@@ -48,8 +48,31 @@ export class AttemptStore {
     return this.table.put(attempt.id, attempt)
   }
 
+  remove(id: string): Promise<boolean> {
+    return this.table.delete(id)
+  }
+
   update(id: string, change: (current: DrillAttempt) => DrillAttempt): Promise<DrillAttempt> {
     return this.table.update(id, change)
+  }
+
+  /**
+   * Read one deck's attempts, newest first. Insertion order breaks ties so two
+   * attempts persisted inside the same millisecond still list deterministically.
+   *
+   * @param deckId - deck whose history is read.
+   * @param limit - maximum rows returned.
+   * @returns the bounded page, newest first.
+   */
+  list(deckId: string, limit: number): DrillAttempt[] {
+    const rows: Array<{ attempt: DrillAttempt; index: number }> = []
+    let index = 0
+    for (const [, attempt] of this.table.entries()) {
+      if (attempt.deckId === deckId) rows.push({ attempt, index })
+      index += 1
+    }
+    rows.sort((left, right) => right.attempt.createdAt.localeCompare(left.attempt.createdAt) || right.index - left.index)
+    return rows.slice(0, limit).map(row => row.attempt)
   }
 
   /**
