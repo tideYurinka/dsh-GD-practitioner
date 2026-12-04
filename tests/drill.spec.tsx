@@ -66,7 +66,7 @@ describe('Scenario Drill keyboard loop', () => {
     workspace = await createWorkspace()
     await options.prepare?.(workspace)
     const api = fileBackedApi(workspace.root, workspace.decksRoot)
-    render(<ScenarioDrillView api={api} t={enT} onSubmitAttempt={options.onSubmitAttempt} />)
+    render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} onSubmitAttempt={options.onSubmitAttempt} />)
     await screen.findByRole('heading', {
       level: 2,
       name: 'Opening summary on bus fleet turnaround bottlenecks',
@@ -439,7 +439,7 @@ describe('Scenario Drill keyboard loop', () => {
     expect(select).toHaveValue('120')
 
     cleanup()
-    render(<ScenarioDrillView api={api} t={enT} />)
+    render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} />)
     await screen.findByRole('heading', {
       level: 2,
       name: 'Opening summary on bus fleet turnaround bottlenecks',

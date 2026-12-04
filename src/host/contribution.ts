@@ -11,7 +11,7 @@ const HOST_MODEL: TypertPackageModel = {
     {
       key: GD_PRACTICE_NAMESPACE,
       exportName: 'GdPracticeService',
-      description: 'Read-only Scenario Deck browsing for the Scenario Drill conversation view.',
+      description: 'Scenario Deck browsing, Drill Attempt persistence, and Coach Agent streaming.',
       tags: [],
       members: [
         {
@@ -37,6 +37,30 @@ const HOST_MODEL: TypertPackageModel = {
           name: 'getScenarioDetail',
           signature: 'getScenarioDetail(deckId: string, scenarioId: string, signal: AbortSignal): Promise<ScenarioDetail>',
           summary: 'Read one Scenario Card with resolved tags and A4 inclusion badges.',
+        },
+        {
+          kind: 'method',
+          name: 'submitDrillAttempt',
+          signature: 'submitDrillAttempt(input: SubmitDrillAttempt, signal: AbortSignal): Promise<DrillAttempt>',
+          summary: 'Persist one Drill Attempt and start its isolated Coach Agent evaluation.',
+        },
+        {
+          kind: 'method',
+          name: 'retryDrillAttempt',
+          signature: 'retryDrillAttempt(attemptId: string, signal: AbortSignal): Promise<DrillAttempt>',
+          summary: 'Re-run the Coach Agent evaluation of a failed Drill Attempt.',
+        },
+        {
+          kind: 'method',
+          name: 'releaseAttemptHandle',
+          signature: 'releaseAttemptHandle(attemptId: string, signal: AbortSignal): Promise<boolean>',
+          summary: 'Dispose the live Coach Agent handle without aborting the evaluation.',
+        },
+        {
+          kind: 'method',
+          name: 'followAttemptStream',
+          signature: 'followAttemptStream(attemptId: string, signal: AbortSignal): AsyncIterable<AttemptStreamEvent>',
+          summary: 'Stream live review Markdown and terminal snapshots of one attempt.',
         },
       ],
       types: [],

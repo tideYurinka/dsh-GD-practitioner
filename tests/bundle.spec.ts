@@ -117,7 +117,7 @@ describe('runtime entrypoints', () => {
       apply(ctx: unknown): void
       Config: typeof ConfigSchema
     }
-    expect(host.inject).toEqual(['fs', 'typert'])
+    expect(host.inject).toEqual(['fs', 'typert', 'storageDomain', 'agents'])
     expect(typeof host.apply).toBe('function')
     expect(host.Config.parse({})).toEqual({
       decksRoot: 'local-prep',

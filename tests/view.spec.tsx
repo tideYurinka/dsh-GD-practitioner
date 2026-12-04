@@ -40,7 +40,7 @@ describe('Scenario Drill browse view', () => {
     workspace = await createWorkspace()
     const backing = api ?? fileBackedApi(workspace.root, workspace.decksRoot)
     const remote = remoteBackedApi(backing)
-    render(<ScenarioDrillView api={remote.api} t={enT} />)
+    render(<ScenarioDrillView sessionId="test-session" api={remote.api} t={enT} />)
     return { api: backing, mountCount: remote.mountCount }
   }
 
@@ -155,7 +155,7 @@ describe('Scenario Drill browse view', () => {
     const scenarioDir = join(workspace.root, 'decks/sample-deck/scenarios')
     await writeFile(join(scenarioDir, 'sc-broken.yaml'), 'id: [unclosed\n')
     const api = fileBackedApi(workspace.root, workspace.decksRoot)
-    render(<ScenarioDrillView api={api} t={enT} />)
+    render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} />)
     const user = userEvent.setup()
 
     const toggle = await screen.findByRole('button', { name: 'Warnings (1)' })
@@ -172,7 +172,7 @@ describe('Scenario Drill browse view', () => {
     workspace = await createWorkspace()
     await rm(join(workspace.root, 'decks/sample-deck/a4-sheet.yaml'))
     const api = fileBackedApi(workspace.root, workspace.decksRoot)
-    render(<ScenarioDrillView api={api} t={enT} />)
+    render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} />)
 
     expect(await screen.findByRole('heading', {
       level: 2,
@@ -189,10 +189,10 @@ describe('Scenario Drill browse view', () => {
   it('switches labels with the active locale dictionary', async () => {
     workspace = await createWorkspace()
     const api = fileBackedApi(workspace.root, workspace.decksRoot)
-    const view = render(<ScenarioDrillView api={api} t={enT} />)
+    const view = render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} />)
     expect(screen.getByRole('button', { name: 'Scenario Drill' })).toBeInTheDocument()
 
-    view.rerender(<ScenarioDrillView api={api} t={zhT} />)
+    view.rerender(<ScenarioDrillView sessionId="test-session" api={api} t={zhT} />)
     expect(screen.getByRole('button', { name: '情景演练' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重新加载情景库' })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { level: 3, name: 'Stage 1: Critical Text Evaluation' })).toBeInTheDocument()
@@ -200,7 +200,7 @@ describe('Scenario Drill browse view', () => {
 
   it('shows the empty state when no decks are configured', async () => {
     const api = fileBackedApi('/nonexistent-workspace', 'decks')
-    render(<ScenarioDrillView api={api} t={enT} />)
+    render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} />)
     expect((await screen.findAllByText('No scenario decks found')).length).toBeGreaterThan(0)
     expect(screen.getByText(/Add a deck under the configured decks root/)).toBeInTheDocument()
   })
@@ -211,8 +211,12 @@ describe('Scenario Drill browse view', () => {
       reloadDecks: () => Promise.resolve({ decks: [], warnings: [] }),
       getDeckOverview: () => Promise.reject(new Error('unused')),
       getScenarioDetail: () => Promise.reject(new Error('unused')),
+      submitDrillAttempt: () => Promise.reject(new Error('unused')),
+      retryDrillAttempt: () => Promise.reject(new Error('unused')),
+      releaseAttemptHandle: () => Promise.resolve(false),
+      followAttemptStream: async function* () {},
     }
-    render(<ScenarioDrillView api={failing} t={enT} />)
+    render(<ScenarioDrillView sessionId="test-session" api={failing} t={enT} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load scenario decks')
     expect(screen.getByText('network down')).toBeInTheDocument()

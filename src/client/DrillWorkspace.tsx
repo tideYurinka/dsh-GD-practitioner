@@ -11,8 +11,10 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { ATTEMPT_FAILURE_REASONS } from '../attempt/model'
 import type { ScenarioDetail, SpeakingCardView } from '../deck/view'
 import type { SpeechProviderId } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
+import type { AttemptView } from './attempt-review'
 import { AudioCaptureError, audioBase64, type AudioCapturePort, type AudioRecorder } from './audio'
 import {
   DRILL_CONSTANTS,
@@ -28,9 +30,10 @@ import {
   waveLevelOf,
   type DrillSubmission,
 } from './drill'
-import { NS } from './locale'
+import { NS, type ViewKey } from './locale'
 import { messageOf } from './message'
 import type { RevealWpm } from './preferences'
+import { ReviewMarkdown } from './review'
 import type { SpeechPort } from './speech'
 import styles from './ScenarioDrillView.module.css'
 
@@ -48,6 +51,12 @@ export interface DrillVoice {
   maxDurationSeconds?: number
 }
 
+/** Host failure codes with a human sentence, keyed by `failureReason`. */
+const FAILURE_KEYS: Record<string, ViewKey> = {
+  [ATTEMPT_FAILURE_REASONS.hostRestarted]: 'review.reason.hostRestarted',
+  [ATTEMPT_FAILURE_REASONS.coachError]: 'review.reason.coachError',
+}
+
 export interface DrillWorkspaceProps {
   deckId: string
   detail: ScenarioDetail
@@ -58,7 +67,9 @@ export interface DrillWorkspaceProps {
   canNext: boolean
   /** Present only while the view is in voice mode; absent means pure keyboard. */
   voice?: DrillVoice
+  attempt?: AttemptView
   onSubmitAttempt?: (submission: DrillSubmission) => void
+  onRetry?: () => void
   onNavigate: (direction: -1 | 1) => void
   onVoiceFailure?: (reason: 'permission' | 'unavailable') => void
   t: PropsLocale<typeof NS>['t']
@@ -72,7 +83,9 @@ export function DrillWorkspace({
   canPrevious,
   canNext,
   voice,
+  attempt,
   onSubmitAttempt,
+  onRetry,
   onNavigate,
   onVoiceFailure,
   t,
@@ -415,6 +428,14 @@ export function DrillWorkspace({
     onSubmitAttempt?.(submission)
   }, [state.submission, onSubmitAttempt])
 
+  // The Host owns the attempt's fate; the loop only mirrors it so the dock and
+  // the timer keep reporting the same frozen turn.
+  useEffect(() => {
+    if (attempt === undefined) return
+    if (attempt.status === 'failed' && state.phase === 'evaluating') dispatch({ type: 'ATTEMPT_FAILED' })
+    if (attempt.status === 'submitting' && state.phase === 'failed') dispatch({ type: 'ATTEMPT_RETRY_STARTED' })
+  }, [attempt?.status, state.phase])
+
   const contentKey = [
     state.phase,
     state.revealedWordCount,
@@ -511,6 +532,7 @@ export function DrillWorkspace({
           : { label: t('action.submit'), run: submit }
       case 'transcribing': return { label: t('action.transcribing'), run: undefined }
       case 'editing': return { label: t('action.submit'), run: submit }
+      case 'failed': return { label: t('action.retryReview'), run: onRetry }
       default: return { label: t('action.submitted'), run: undefined }
     }
   })()
@@ -554,6 +576,10 @@ export function DrillWorkspace({
         && target !== primaryRef.current
       if (otherControlFocused) return
       event.preventDefault()
+      if (state.phase === 'failed') {
+        primary.run?.()
+        return
+      }
       if (voiceMode) {
         if (state.phase === 'waiting' || state.phase === 'revealing') beginPushToTalk()
         else if (state.phase === 'editing') submit()
@@ -612,6 +638,7 @@ export function DrillWorkspace({
     || state.phase === 'transcribing'
     || state.phase === 'editing'
     || state.phase === 'evaluating'
+    || state.phase === 'failed'
   const timerValue = state.phase === 'waiting'
     ? formatWait(state.waitTimeMs)
     : timed ? formatSpeaking(state.speakingTimeMs) : '0.0s'
@@ -815,6 +842,41 @@ export function DrillWorkspace({
                 <section className={styles.section} data-testid="gd-submitted">
                   <h3 className={styles.sectionTitle}>{t('drill.recorded')}</h3>
                   <p className={styles.paragraph}>{state.submission.editedTranscript}</p>
+                </section>
+              )
+              : null}
+
+            {attempt !== undefined
+              ? (
+                <section className={styles.section} data-testid="gd-review-panel" data-status={attempt.status}>
+                  <h3 className={styles.sectionTitle}>{t('review.title')}</h3>
+                  {attempt.markdown === ''
+                    ? null
+                    : <ReviewMarkdown markdown={attempt.markdown} />}
+                  {attempt.status === 'failed'
+                    ? (
+                      <div className={styles.reviewFailure} role="alert">
+                        <p className={styles.reviewFailureText}>
+                          {attempt.failure === undefined
+                            ? t('review.failed')
+                            : t(FAILURE_KEYS[attempt.failure] ?? 'review.failed')}
+                        </p>
+                        {attempt.failure !== undefined && FAILURE_KEYS[attempt.failure] === undefined
+                          ? <p className={styles.reviewFailureDetail}>{attempt.failure}</p>
+                          : null}
+                        <button
+                          type="button"
+                          className={styles.retryButton}
+                          data-testid="gd-retry"
+                          onClick={() => { onRetry?.() }}
+                        >
+                          {t('review.retry')}
+                        </button>
+                      </div>
+                    )
+                    : attempt.markdown === ''
+                      ? <p className={styles.status} role="status">{t('review.evaluating')}</p>
+                      : null}
                 </section>
               )
               : null}

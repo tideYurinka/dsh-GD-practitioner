@@ -85,6 +85,13 @@ const en = {
   'voice.holdLonger': 'Hold a little longer to record',
   'voice.captureFailed': 'Microphone capture failed — keyboard mode',
   'voice.cancelled': 'Recording cancelled',
+  'review.title': 'Coach review',
+  'review.evaluating': 'The Coach is reviewing your response…',
+  'review.failed': 'The review did not finish.',
+  'review.retry': 'Retry review',
+  'review.reason.hostRestarted': 'The Host restarted before the review finished. Your response and timings were kept.',
+  'review.reason.coachError': 'The Coach stopped before finishing this review.',
+  'action.retryReview': 'Retry review',
 } as const
 
 const zh: Record<ViewKey, string> = {
@@ -171,6 +178,13 @@ const zh: Record<ViewKey, string> = {
   'voice.holdLonger': '按住稍久一点再录制',
   'voice.captureFailed': '麦克风采集失败 — 已切换键盘模式',
   'voice.cancelled': '已取消录音',
+  'review.title': '教练评审',
+  'review.evaluating': '教练正在评审你的作答…',
+  'review.failed': '评审未能完成。',
+  'review.retry': '重试评审',
+  'review.reason.hostRestarted': '宿主在评审完成前重启，作答与计时已保留。',
+  'review.reason.coachError': '教练在完成评审前中断。',
+  'action.retryReview': '重试评审',
 }
 
 export type ViewKey = keyof typeof en

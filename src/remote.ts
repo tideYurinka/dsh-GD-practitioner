@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import type {
   RemoteResult,
+  RemoteStreamHandle,
   TypertRemoteCodecSpec,
   TypertRemoteContribution,
   TypertRemoteParameterSpec,
@@ -14,6 +15,14 @@ import type {
   TypertRemoteSpec,
 } from '@deepseek-ai/dsh-typert-protocol'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
+import {
+  AttemptStreamEventSchema,
+  DrillAttemptSchema,
+  SubmitDrillAttemptSchema,
+  type AttemptStreamEvent,
+  type DrillAttempt,
+  type SubmitDrillAttempt,
+} from './attempt/model'
 import {
   DeckListSchema,
   DeckOverviewSchema,
@@ -34,6 +43,10 @@ export interface GdPracticeNamespace {
   reloadDecks(signal?: AbortSignal): Promise<RemoteResult<DeckList>>
   getDeckOverview(deckId: string, signal?: AbortSignal): Promise<RemoteResult<DeckOverview>>
   getScenarioDetail(deckId: string, scenarioId: string, signal?: AbortSignal): Promise<RemoteResult<ScenarioDetail>>
+  submitDrillAttempt(input: SubmitDrillAttempt, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
+  retryDrillAttempt(attemptId: string, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
+  releaseAttemptHandle(attemptId: string, signal?: AbortSignal): Promise<RemoteResult<boolean>>
+  followAttemptStream(attemptId: string, signal?: AbortSignal): RemoteStreamHandle<AttemptStreamEvent, never>
 }
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
@@ -43,6 +56,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'gd-practice/deck-not-found': { readonly deckId: string }
     'gd-practice/scenario-not-found': { readonly deckId: string; readonly scenarioId: string }
+    'gd-practice/attempt-not-found': { readonly attemptId: string }
+    'gd-practice/attempt-not-retryable': { readonly attemptId: string; readonly status: string }
   }
 }
 
@@ -52,6 +67,15 @@ function strictCodec<T>(schema: z.ZodType<T>, typeSymbol: string, description: s
 
 function identifierParameter(name: string, description: string): TypertRemoteParameterSpec {
   const schema = z.string().regex(DECK_ID_PATTERN)
+  const codec = strictCodec(schema, `${GD_PRACTICE_PACKAGE}#${name}:parameter`, description)
+  return { name, description, source: 'json', codec, strictCodec: codec }
+}
+
+function jsonParameter<T>(
+  name: string,
+  schema: z.ZodType<T>,
+  description: string,
+): TypertRemoteParameterSpec {
   const codec = strictCodec(schema, `${GD_PRACTICE_PACKAGE}#${name}:parameter`, description)
   return { name, description, source: 'json', codec, strictCodec: codec }
 }
@@ -69,6 +93,14 @@ function unaryMethod(
     cancellation: { parameter: 'signal' },
     result,
   }
+}
+
+function streamMethod(
+  description: string,
+  parameters: readonly TypertRemoteParameterSpec[],
+  result: TypertRemoteCodecSpec,
+): TypertRemoteMethodSpec {
+  return { ...unaryMethod(description, parameters, result), mode: 'stream' }
 }
 
 const methods: TypertRemoteSpec['methods'] = {
@@ -94,6 +126,30 @@ const methods: TypertRemoteSpec['methods'] = {
       identifierParameter('scenarioId', 'stable scenario id inside that deck'),
     ],
     strictCodec(ScenarioDetailSchema, `${GD_PRACTICE_PACKAGE}#getScenarioDetail:result`, 'one scenario reading pane'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/submitDrillAttempt`]: unaryMethod(
+    'Persist one Drill Attempt and start its isolated Coach Agent evaluation.',
+    [jsonParameter('input', SubmitDrillAttemptSchema, 'transcript, timing metrics, and interruption facts')],
+    strictCodec(DrillAttemptSchema, `${GD_PRACTICE_PACKAGE}#submitDrillAttempt:result`, 'the persisted attempt'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/retryDrillAttempt`]: unaryMethod(
+    'Re-run the Coach Agent evaluation of a failed Drill Attempt.',
+    [identifierParameter('attemptId', 'stable attempt id')],
+    strictCodec(DrillAttemptSchema, `${GD_PRACTICE_PACKAGE}#retryDrillAttempt:result`, 'the attempt restored to submitting'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/releaseAttemptHandle`]: unaryMethod(
+    'Dispose the live Coach Agent handle of one attempt without aborting its evaluation.',
+    [identifierParameter('attemptId', 'stable attempt id')],
+    strictCodec(z.boolean(), `${GD_PRACTICE_PACKAGE}#releaseAttemptHandle:result`, 'whether an idle handle was disposed'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/followAttemptStream`]: streamMethod(
+    'Follow one attempt: live review Markdown and terminal snapshots.',
+    [identifierParameter('attemptId', 'stable attempt id')],
+    strictCodec(
+      AttemptStreamEventSchema,
+      `${GD_PRACTICE_PACKAGE}#followAttemptStream:result`,
+      'one attempt stream frame',
+    ),
   ),
 }
 

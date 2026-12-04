@@ -1,10 +1,13 @@
 /**
- * Host entry of `@local/dsh-gd-practitioner`. Registers the read-only Remote
- * contract and the `gdPractice` service; the browser half owns all rendering.
+ * Host entry of `@local/dsh-gd-practitioner`. Registers the Remote contract and
+ * mounts the service that owns Deck browsing, Drill Attempt persistence, and
+ * the isolated Coach Agent; the browser half owns all rendering.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import { ConfigSchema, type Config } from './config'
 import { GD_PRACTICE_HOST_CONTRIBUTION } from './host/contribution'
@@ -16,11 +19,11 @@ export type { Config as PluginConfig }
 export { GdPracticeService }
 export { GD_PRACTICE_HOST_CONTRIBUTION }
 
-/** Services the Host face needs: workspace file access and the Remote registry. */
-export const inject = ['fs', 'typert']
+/** Services the Host face needs: workspace files, storage, agents, and the Remote registry. */
+export const inject = ['fs', 'typert', 'storageDomain', 'agents']
 
 /**
- * Register the Remote contract and mount the deck-browsing service.
+ * Register the Remote contract and mount the Scenario Drill service.
  *
  * @param ctx - Host plugin context.
  * @param config - validated plugin configuration.

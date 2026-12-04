@@ -3,14 +3,18 @@
  * local filesystem backend, real YAML, and real Zod validation.
  */
 import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import { remoteErrorOf, remoteMethods, type TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ConfigSchema } from '../src/config'
+import { ConfigSchema, type Config } from '../src/config'
 import { DeckListSchema, DeckOverviewSchema, ScenarioDetailSchema } from '../src/deck/view'
 import { apply, GD_PRACTICE_HOST_CONTRIBUTION } from '../src/index'
 import { GD_PRACTICE_NAMESPACE, GD_PRACTICE_REMOTE } from '../src/remote'
@@ -18,10 +22,20 @@ import { createWorkspace, type TestWorkspace } from './helpers/workspace'
 
 const signal = new AbortController().signal
 
-function mount(ctx: Context, root: string, decksRoot: string): void {
+async function mount(
+  ctx: Context,
+  root: string,
+  decksRoot: string,
+  overrides: Partial<Config> = {},
+): Promise<void> {
   new LocalFileSystem(ctx, { cwd: root, diffBasisMaxBytes: 10 * 1024 * 1024 })
   new TypertRegistry(ctx)
-  apply(ctx, ConfigSchema.parse({ decksRoot }))
+  await ctx.plugin(Storage)
+  await ctx.plugin(StorageJson, { root: join(root, '.storage') })
+  await ctx.plugin(StorageDomain, { backend: 'json' })
+  await ctx.plugin(AgentRegistry)
+  apply(ctx, ConfigSchema.parse({ decksRoot, ...overrides }))
+  await ctx.gdPractice.ready
 }
 
 describe('Host deck browsing seam', () => {
@@ -35,7 +49,7 @@ describe('Host deck browsing seam', () => {
   it('loads the synthetic sample deck without format conversion', async () => {
     workspace = await createWorkspace()
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     const list = await ctx.gdPractice.listDecks(signal)
     expect(DeckListSchema.safeParse(list).success).toBe(true)
@@ -128,7 +142,7 @@ describe('Host deck browsing seam', () => {
     ].join('\n'))
 
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     const list = await ctx.gdPractice.listDecks(signal)
     expect(list.decks[0]?.scenarioCount).toBe(2)
@@ -151,7 +165,7 @@ describe('Host deck browsing seam', () => {
     workspace = await createWorkspace()
     await rm(join(workspace.root, 'decks/sample-deck/a4-sheet.yaml'))
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     const detail = await ctx.gdPractice.getScenarioDetail('sample-deck', 'sc-02-challenge-assumption', signal)
     expect(detail.a4Title).toBeUndefined()
@@ -164,7 +178,7 @@ describe('Host deck browsing seam', () => {
     const a4File = join(workspace.root, 'decks/sample-deck/a4-sheet.yaml')
     await writeFile(a4File, (await readFile(a4File, 'utf8')).replace('deckId: sample-deck', 'deckId: other-deck'))
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     const overview = await ctx.gdPractice.getDeckOverview('sample-deck', signal)
     const warning = overview.warnings.find(candidate => candidate.source === 'a4')
@@ -178,7 +192,7 @@ describe('Host deck browsing seam', () => {
   it('reloads edited deck files and keeps the previous scan cached until then', async () => {
     workspace = await createWorkspace()
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     expect((await ctx.gdPractice.getDeckOverview('sample-deck', signal)).scenarios[0]?.title)
       .toBe('Opening summary on bus fleet turnaround bottlenecks')
@@ -201,7 +215,7 @@ describe('Host deck browsing seam', () => {
   it('reports unknown decks and scenarios as structured Remote failures', async () => {
     workspace = await createWorkspace()
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     const deckFailure = await ctx.gdPractice.getDeckOverview('missing-deck', signal).catch((error: unknown) => error)
     expect(remoteErrorOf(deckFailure)).toMatchObject({
@@ -221,7 +235,7 @@ describe('Host deck browsing seam', () => {
   it('registers a strict descriptor for every decorated Remote method', async () => {
     workspace = await createWorkspace()
     const ctx = new Context()
-    mount(ctx, workspace.root, workspace.decksRoot)
+    await mount(ctx, workspace.root, workspace.decksRoot)
 
     const decorated = remoteMethods(ctx.gdPractice)
       .map(method => `${GD_PRACTICE_NAMESPACE}/${method.exportName ?? method.method}`)
@@ -232,12 +246,18 @@ describe('Host deck browsing seam', () => {
 
     expect(decorated).toEqual(descriptors)
     expect(descriptors).toEqual([
+      'gdPractice/followAttemptStream',
       'gdPractice/getDeckOverview',
       'gdPractice/getScenarioDetail',
       'gdPractice/listDecks',
+      'gdPractice/releaseAttemptHandle',
       'gdPractice/reloadDecks',
+      'gdPractice/retryDrillAttempt',
+      'gdPractice/submitDrillAttempt',
     ])
-    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(4)
+    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(8)
+    expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followAttemptStream'))
+      .toMatchObject({ mode: 'stream' })
     expect(ctx.typert.local.get('gdPractice/listDecks')).toBeDefined()
     expect(ctx.typert.getPackage('@local/dsh-gd-practitioner', 'host')).toBeDefined()
     expect(GD_PRACTICE_REMOTE.descriptors.every(descriptor => descriptor.invocation.kind === 'direct')).toBe(true)
@@ -262,9 +282,7 @@ describe('Host deck browsing seam', () => {
   it('carries the configured speech provider preference into the browser page', async () => {
     workspace = await createWorkspace()
     const ctx = new Context()
-    new LocalFileSystem(ctx, { cwd: workspace.root, diffBasisMaxBytes: 10 * 1024 * 1024 })
-    new TypertRegistry(ctx)
-    apply(ctx, ConfigSchema.parse({ decksRoot: workspace.decksRoot, speechProviderId: 'sensevoice' }))
+    await mount(ctx, workspace.root, workspace.decksRoot, { speechProviderId: 'sensevoice' })
 
     const table: IndexInjection[] = []
     ctx.emit('webserver/index-inject', table)

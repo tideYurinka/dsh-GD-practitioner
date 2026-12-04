@@ -3,7 +3,7 @@
  * with a drill-mode bar, a stage-grouped scenario list, and the selected
  * Scenario Card's keyboard drill loop.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
@@ -15,6 +15,7 @@ import type {
   StageView,
 } from '../deck/view'
 import type { GdPracticeApi } from './api'
+import { useAttemptReview } from './attempt-review'
 import type { AudioCapturePort } from './audio'
 import type { DrillSubmission } from './drill'
 import { DrillWorkspace } from './DrillWorkspace'
@@ -39,6 +40,8 @@ export type ScenarioDrillViewProps = PropsLocale<typeof NS> & {
   audio?: AudioCapturePort
   /** Plugin-configured provider preference; DSH's persisted selection is the fallback. */
   preferredSpeechProviderId?: string
+  /** Outer Session that owns the submission provenance. */
+  sessionId: string
   /** Consumer for a finished drill response; the view itself never persists attempts. */
   onSubmitAttempt?: (submission: DrillSubmission) => void
 }
@@ -53,6 +56,7 @@ export function ScenarioDrillView({
   speech,
   audio,
   preferredSpeechProviderId,
+  sessionId,
   t,
   onSubmitAttempt,
 }: ScenarioDrillViewProps): ReactNode {
@@ -72,6 +76,14 @@ export function ScenarioDrillView({
   const [warningsOpen, setWarningsOpen] = useState(false)
   const [wpm, setWpm] = useState<RevealWpm>(() => readRevealWpm())
   const voice = useVoiceInput({ speech, audio, preferredProviderId: preferredSpeechProviderId, t })
+
+  // Attempt state lives above the drill workspace: switching cards unmounts
+  // the workspace but must not interrupt an in-flight Coach evaluation.
+  const attemptReview = useAttemptReview(api, sessionId)
+  const submitAttempt = useCallback((submission: DrillSubmission): void => {
+    onSubmitAttempt?.(submission)
+    attemptReview.submit(submission)
+  }, [attemptReview.submit, onSubmitAttempt])
 
   useEffect(() => {
     let live = true
@@ -180,6 +192,9 @@ export function ScenarioDrillView({
     [overview],
   )
   const activeIndex = activeScenarioId === undefined ? -1 : scenarioIds.indexOf(activeScenarioId)
+  const activeAttempt = selectedDeckId === undefined || detail === undefined
+    ? undefined
+    : attemptReview.viewFor(selectedDeckId, detail.scenario.id)
 
   const selectNeighbor = (direction: -1 | 1): void => {
     if (activeIndex < 0) return
@@ -366,7 +381,11 @@ export function ScenarioDrillView({
                 canPrevious={activeIndex > 0}
                 canNext={activeIndex >= 0 && activeIndex < scenarioIds.length - 1}
                 voice={voice.active}
-                onSubmitAttempt={onSubmitAttempt}
+                attempt={activeAttempt}
+                onSubmitAttempt={submitAttempt}
+                onRetry={activeAttempt === undefined
+                  ? undefined
+                  : () => { attemptReview.retry(activeAttempt) }}
                 onNavigate={selectNeighbor}
                 onVoiceFailure={voice.degrade}
                 t={t}

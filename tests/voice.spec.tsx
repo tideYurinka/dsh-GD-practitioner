@@ -209,6 +209,7 @@ describe('Scenario Drill voice input', () => {
     const api = fileBackedApi(workspace.root, workspace.decksRoot)
     const view = render(
       <ScenarioDrillView
+        sessionId="test-session"
         api={api}
         t={enT}
         speech={options.speech}

@@ -3,6 +3,7 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
+import type { AttemptStreamEvent, DrillAttempt, SubmitDrillAttempt } from '../../src/attempt/model'
 import { createRemoteApi, type GdPracticeApi } from '../../src/client/api'
 import { loadDecks, type DeckCatalog, type DeckSource, type DeckSourceEntry } from '../../src/deck/loader'
 import { toDeckList, toDeckOverview, toScenarioDetail } from '../../src/deck/project'
@@ -47,6 +48,7 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
     catalog ??= scan()
     return catalog
   }
+  const attempts = new Map<string, DrillAttempt>()
   return {
     async listDecks() {
       return toDeckList(await current())
@@ -69,6 +71,58 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
       if (scenario === undefined) throw new Error(`scenario "${scenarioId}" is not in deck "${deckId}"`)
       return toScenarioDetail(deck, scenario.card)
     },
+    async submitDrillAttempt(input: SubmitDrillAttempt) {
+      const attempt = attemptFromSubmission(input, await current())
+      attempts.set(attempt.id, attempt)
+      return attempt
+    },
+    async retryDrillAttempt(attemptId) {
+      const currentAttempt = attempts.get(attemptId)
+      if (currentAttempt === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
+      const next: DrillAttempt = { ...currentAttempt, status: 'submitting', failureReason: undefined }
+      attempts.set(attemptId, next)
+      return next
+    },
+    async releaseAttemptHandle() {
+      return false
+    },
+    async *followAttemptStream(): AsyncIterable<AttemptStreamEvent> {
+      // The drill loop tests observe the submission only; streaming is covered
+      // by the evaluation seam backed by the real Host service.
+      return
+    },
+  }
+}
+
+function attemptFromSubmission(input: SubmitDrillAttempt, catalog: DeckCatalog): DrillAttempt {
+  const loaded = catalog.decks.find(deck => deck.meta.id === input.deckId)
+  const card = loaded?.scenarios.find(scenario => scenario.card.id === input.scenarioId)?.card
+  const now = new Date().toISOString()
+  const latestTurnText = card?.latestTurn.text ?? ''
+  return {
+    id: `attempt-${input.scenarioId}`,
+    deckId: input.deckId,
+    scenarioId: input.scenarioId,
+    parentSessionId: input.parentSessionId,
+    scenarioSnapshot: {
+      title: card?.title ?? input.scenarioId,
+      stage: card?.stage ?? '',
+      latestTurnSpeaker: card?.latestTurn.speaker ?? '',
+      latestTurnText,
+      latestTurnRevealedText: input.interruptedEarly ? input.latestTurnRevealedText : latestTurnText,
+      interruptedEarly: input.interruptedEarly,
+    },
+    status: 'submitting',
+    createdAt: now,
+    lastActiveAt: now,
+    ...input.comprehensionTimeMs === undefined ? {} : { comprehensionTimeMs: input.comprehensionTimeMs },
+    waitTimeMs: input.waitTimeMs,
+    speakingTimeMs: input.speakingTimeMs,
+    inputMode: input.inputMode,
+    ...input.rawTranscript === undefined ? {} : { rawTranscript: input.rawTranscript },
+    editedTranscript: input.editedTranscript,
+    sessionId: `session-${input.scenarioId}`,
+    followUpCount: 0,
   }
 }
 

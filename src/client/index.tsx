@@ -7,6 +7,7 @@ import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { ConfigSchema, type Config } from '../config'
 import { GD_PRACTICE_CONTRIBUTION } from '../remote'
@@ -20,7 +21,8 @@ import { installStyles } from './styles'
 /** Services required to mount the view: the slot registry, locale dictionaries, and Remote carrier. */
 export const inject = ['remote', 'slots', 'locale']
 
-type ScenarioDrillSlotProps = PropsLocale<typeof NS>
+/** The tab is session-scoped, so every submission records its outer Session. */
+type ScenarioDrillSlotProps = PropsLocale<typeof NS> & { sessionId: string }
 
 /**
  * Register the tab and its data port, and withdraw the Remote contribution on unload.
@@ -63,10 +65,11 @@ export function apply(ctx: Context, config: Config = ConfigSchema.parse({})): vo
     order: 20,
     locale: NS,
     label: () => t('view.label'),
-  }, ({ t: seat }: ScenarioDrillSlotProps) => (
+  }, ({ t: seat, sessionId }: ScenarioDrillSlotProps) => (
     <ScenarioDrillView
       api={api}
       t={seat}
+      sessionId={sessionId}
       speech={speech}
       audio={audio}
       preferredSpeechProviderId={preferredSpeechProviderId}

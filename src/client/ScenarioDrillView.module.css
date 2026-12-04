@@ -799,3 +799,56 @@
     border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   }
 }
+
+.reviewBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.reviewHeading {
+  margin: 4px 0 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-s-strong-14);
+}
+
+.reviewList {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.reviewCode {
+  padding: 1px 4px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-layer-2);
+  font: var(--ds-font-family-code);
+}
+
+.reviewFailure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.reviewFailureText {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.reviewFailureDetail {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--ds-font-family-code);
+  word-break: break-word;
+}

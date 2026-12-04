@@ -22,6 +22,7 @@ export type DrillPhase =
   | 'transcribing'
   | 'editing'
   | 'evaluating'
+  | 'failed'
 
 /** Everything a failed or completed Drill Attempt needs from the drill loop. */
 export interface DrillSubmission {
@@ -88,6 +89,8 @@ export type DrillAction =
   | { type: 'RERECORD' }
   | { type: 'UPDATE_DRAFT'; text: string }
   | { type: 'SUBMIT'; speakingTimeMs: number }
+  | { type: 'ATTEMPT_FAILED' }
+  | { type: 'ATTEMPT_RETRY_STARTED' }
   | { type: 'TOGGLE_DRAWER' }
   | { type: 'TOGGLE_SCRIPT'; cardId: string }
   | { type: 'TOGGLE_SOURCE'; sourceId: string }
@@ -309,6 +312,12 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
       if (state.draft.trim() === '') return state
       return submitted(state, Math.min(action.speakingTimeMs, DRILL_CONSTANTS.MAX_SPEAKING_MS))
     }
+    case 'ATTEMPT_FAILED':
+      if (state.phase !== 'evaluating') return state
+      return { ...state, phase: 'failed' }
+    case 'ATTEMPT_RETRY_STARTED':
+      if (state.phase !== 'failed') return state
+      return { ...state, phase: 'evaluating' }
     case 'TOGGLE_DRAWER':
       return { ...state, drawerOpen: !state.drawerOpen }
     case 'TOGGLE_SCRIPT':
