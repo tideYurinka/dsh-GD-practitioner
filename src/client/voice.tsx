@@ -199,6 +199,8 @@ export function useVoiceInput({
     try {
       await speech.cancelPreparation(provider.id)
       await refreshCatalog()
+    } catch {
+      setSpeechUnavailable(true)
     } finally {
       setBusy(false)
     }

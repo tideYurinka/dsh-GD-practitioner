@@ -20,6 +20,7 @@ import {
   ATTEMPT_FAILURE_REASONS,
   ATTEMPT_LIST_LIMIT,
   MAX_ATTEMPT_NOTE_CHARS,
+  coachAttemptOf,
   type AttemptDetail,
   type AttemptList,
   type AttemptStatus,
@@ -35,6 +36,7 @@ import { loadDecks, type DeckCatalog, type DeckSource, type LoadedDeck, type Loa
 import { toDeckList, toDeckOverview, toScenarioDetail, toSourceExcerpt } from '../deck/project'
 import type { SourceEntry } from '../deck/schemas'
 import type { DeckList, DeckOverview, ScenarioDetail, SourceExcerpt } from '../deck/view'
+import type { DrillPreferences } from '../settings'
 import { AttemptStore, GD_PRACTICE_DOMAIN } from './attempt-store'
 import {
   coachSystemPrompt,
@@ -46,6 +48,7 @@ import {
 } from './coach-prompt'
 import { evaluationFromCoachMarkdown, visibleCoachMarkdown } from './coach-output'
 import { followUpMessages, type SessionLogEvent } from './follow-up-history'
+import { streamFrames } from './stream'
 
 /** Failure label used when the Coach Agent turn fails or never completes. */
 export const COACH_ERROR = ATTEMPT_FAILURE_REASONS.coachError
@@ -61,6 +64,8 @@ declare module '@deepseek-ai/cordis' {
 
 interface AttemptRun {
   status: AttemptStatus
+  /** Claimed by the first terminal transition, so a late error cannot overwrite a result. */
+  settling: boolean
   markdown: string
   readonly listeners: Set<(event: AttemptStreamEvent) => void>
   readonly terminal: Promise<void>
@@ -133,6 +138,16 @@ export class GdPracticeService extends TypertRemoteService {
     }), 'gd-practitioner: attempt store changes')
   }
 
+  /** Read the settings this plugin row wants the browser to apply. */
+  @Remote
+  async getPreferences(signal: AbortSignal): Promise<DrillPreferences> {
+    signal.throwIfAborted()
+    return {
+      ...this.config.speechProviderId === undefined ? {} : { speechProviderId: this.config.speechProviderId },
+      defaultWpm: this.config.defaultWpm,
+    }
+  }
+
   /** List loadable decks; the first call scans, later calls reuse the cached scan. */
   @Remote
   async listDecks(signal: AbortSignal): Promise<DeckList> {
@@ -184,7 +199,7 @@ export class GdPracticeService extends TypertRemoteService {
 
   /**
    * Read one deck's recent Drill Attempts, newest first. Bounded so a long
-   * history can never flood a browser tab or an Agent turn.
+   * history can never flood an Agent turn.
    *
    * @param input - deck id and an optional row bound.
    * @param signal - call cancellation.
@@ -364,43 +379,24 @@ export class GdPracticeService extends TypertRemoteService {
     run.busy = true
     run.disposeWhenIdle = false
 
-    const queue: FollowUpStreamEvent[] = []
-    let wake: (() => void) | undefined
-    let closed = false
-    const deliver = (event: FollowUpStreamEvent): void => {
-      queue.push(event)
-      wake?.()
-      wake = undefined
-    }
-    const abort = (): void => {
-      closed = true
-      wake?.()
-      wake = undefined
-    }
-    run.deliver = deliver
-    signal.addEventListener('abort', abort, { once: true })
     try {
-      const agent = run.handle?.agent
-      if (agent === undefined) throw new Error('the resumed Coach handle is gone')
-      agent.followup(createUserMessage({ content: [{ type: 'text', text: question }], source: { kind: 'user' } }))
-      while (true) {
-        while (queue.length > 0) {
-          const next = queue.shift()
-          if (next !== undefined) yield next
-        }
-        if (closed || !run.busy) break
-        await new Promise<void>((resolve) => {
-          wake = resolve
-          // Abort or completion may have landed between the check and here.
-          if (closed || !run.busy) resolve()
-        })
-      }
+      yield* streamFrames<FollowUpStreamEvent>(
+        signal,
+        (push) => {
+          run.deliver = push
+          return () => { if (run.deliver === push) run.deliver = undefined }
+        },
+        () => !run.busy,
+        () => {
+          const agent = run.handle?.agent
+          if (agent === undefined) throw new Error('the resumed Coach handle is gone')
+          agent.followup(createUserMessage({ content: [{ type: 'text', text: question }], source: { kind: 'user' } }))
+        },
+      )
     } finally {
-      signal.removeEventListener('abort', abort)
-      if (run.deliver === deliver) run.deliver = undefined
       // Walking away never aborts the answer: the Host lets the turn finish,
       // persists the history, and only then lets go of the handle.
-      if (closed) {
+      if (signal.aborted) {
         run.disposeWhenIdle = true
         await this.retireFollowUpRun(attemptId, run)
       }
@@ -661,92 +657,54 @@ export class GdPracticeService extends TypertRemoteService {
       return
     }
 
-    const queue: AttemptStreamEvent[] = []
-    let wake: (() => void) | undefined
-    let closed = false
-    const listener = (event: AttemptStreamEvent): void => {
-      queue.push(event)
-      wake?.()
-      wake = undefined
-    }
-    const abort = (): void => {
-      closed = true
-      wake?.()
-      wake = undefined
-    }
-    run.listeners.add(listener)
-    signal.addEventListener('abort', abort, { once: true })
-    try {
-      const snapshot = store.get(attemptId)
-      if (snapshot !== undefined) yield { type: 'attempt', attempt: snapshot }
-      if (run.markdown !== '') yield { type: 'markdown', markdown: visibleCoachMarkdown(run.markdown) }
-      while (!closed) {
-        while (queue.length > 0) {
-          const next = queue.shift()
-          if (next !== undefined) yield next
-        }
-        if (closed || run.status !== 'submitting') break
-        await new Promise<void>((resolve) => { wake = resolve })
-      }
-    } finally {
-      run.listeners.delete(listener)
-      signal.removeEventListener('abort', abort)
-    }
+    yield* streamFrames<AttemptStreamEvent>(
+      signal,
+      (push) => {
+        const listener = (event: AttemptStreamEvent): void => { push(event) }
+        run.listeners.add(listener)
+        const snapshot = store.get(attemptId)
+        if (snapshot !== undefined) push({ type: 'attempt', attempt: snapshot })
+        if (run.markdown !== '') push({ type: 'markdown', markdown: visibleCoachMarkdown(run.markdown) })
+        return () => { run.listeners.delete(listener) }
+      },
+      () => run.status !== 'submitting',
+    )
   }
 
   /**
    * Keep one browser tab or outer host session in step with a deck: every
-   * attempt mutation pushes a fresh bounded page, and every deck reload pushes
-   * a hint to re-read the deck itself. The first frame is the current page, so
-   * a subscriber that joins mid-flight never renders stale history.
+   * attempt mutation pushes the deck's complete history, and every deck reload
+   * pushes a hint to re-read the deck itself. The first frame is the current
+   * history, so a subscriber that joins mid-flight never renders stale rows.
    *
    * @param deckId - deck whose attempts are followed.
    * @param signal - cancellation of this subscription only.
-   * @yields the current attempt page, then one frame per change.
+   * @yields the current attempt history, then one frame per change.
    */
   @Remote({ mode: 'stream' })
   async *followStore(deckId: string, signal: AbortSignal): AsyncIterable<StoreEvent> {
     const store = await this.attempts
     signal.throwIfAborted()
-    const queue: StoreEvent[] = []
-    let wake: (() => void) | undefined
-    let closed = false
-    const listener = (event: StoreEvent): void => {
-      queue.push(event)
-      wake?.()
-      wake = undefined
-    }
-    const abort = (): void => {
-      closed = true
-      wake?.()
-      wake = undefined
-    }
-    this.storeFollowers.set(listener, deckId)
-    signal.addEventListener('abort', abort, { once: true })
-    try {
-      yield { type: 'attempts', attempts: store.list(deckId, ATTEMPT_LIST_LIMIT) }
-      while (!closed) {
-        while (queue.length > 0) {
-          const next = queue.shift()
-          if (next !== undefined) yield next
-        }
-        if (closed) break
-        await new Promise<void>((resolve) => { wake = resolve })
-      }
-    } finally {
-      this.storeFollowers.delete(listener)
-      signal.removeEventListener('abort', abort)
-    }
+    yield* streamFrames<StoreEvent>(
+      signal,
+      (push) => {
+        const listener = (event: StoreEvent): void => { push(event) }
+        this.storeFollowers.set(listener, deckId)
+        push({ type: 'attempts', attempts: store.history(deckId) })
+        return () => { this.storeFollowers.delete(listener) }
+      },
+      () => false,
+    )
   }
 
-  /** Push a fresh attempt page to every follower; snapshots make coalescing safe. */
+  /** Push the deck's complete history to every follower; snapshots make coalescing safe. */
   private publishStore(): void {
     if (this.storeFollowers.size === 0) return
     void (async () => {
       try {
         const store = await this.attempts
         for (const [listener, deckId] of [...this.storeFollowers]) {
-          listener({ type: 'attempts', attempts: store.list(deckId, ATTEMPT_LIST_LIMIT) })
+          listener({ type: 'attempts', attempts: store.history(deckId) })
         }
       } catch (error: unknown) {
         this.ctx.logger.warn(`gd-practitioner: publishing the attempt store failed: ${String(error)}`)
@@ -765,6 +723,7 @@ export class GdPracticeService extends TypertRemoteService {
     const disposed = new Promise<void>((resolve) => { finishDispose = resolve })
     return {
       status: 'submitting',
+      settling: false,
       markdown: '',
       listeners: new Set(),
       terminal,
@@ -799,7 +758,7 @@ export class GdPracticeService extends TypertRemoteService {
       })
       run.handle = handle
       if (run.status !== 'submitting') return
-      const prompt: readonly ContentBlock[] = [{ type: 'text', text: turn1Prompt(deck, attempt) }]
+      const prompt: readonly ContentBlock[] = [{ type: 'text', text: turn1Prompt(deck, coachAttemptOf(attempt)) }]
       handle.agent.followup(createUserMessage({ content: prompt, source: { kind: 'user' } }))
       await run.terminal
     } catch (error: unknown) {
@@ -883,8 +842,8 @@ export class GdPracticeService extends TypertRemoteService {
   }
 
   private async completeRun(run: AttemptRun, attempt: DrillAttempt): Promise<void> {
-    if (run.status !== 'submitting') return
-    run.status = 'completed'
+    if (run.status !== 'submitting' || run.settling) return
+    run.settling = true
     const evaluation = evaluationFromCoachMarkdown(run.markdown)
     const store = await this.attempts
     let updated: DrillAttempt
@@ -898,18 +857,22 @@ export class GdPracticeService extends TypertRemoteService {
       }))
     } catch (error: unknown) {
       this.ctx.logger.warn(`gd-practitioner: persisting a completed attempt failed: ${String(error)}`)
-      run.status = 'submitting'
+      run.settling = false
       await this.failRun(run, attempt)
       return
     }
+    // Publish before flipping the status: a follower that resumes while the
+    // write is still pending would otherwise see a terminal run, stop, and miss
+    // the terminal snapshot, leaving the panel stuck on "reviewing".
     run.finishedAt = Date.now()
     this.publish(run, { type: 'attempt', attempt: updated })
+    run.status = 'completed'
     run.finish()
   }
 
   private async failRun(run: AttemptRun, attempt: DrillAttempt): Promise<void> {
-    if (run.status !== 'submitting') return
-    run.status = 'failed'
+    if (run.status !== 'submitting' || run.settling) return
+    run.settling = true
     const store = await this.attempts
     let updated: DrillAttempt | undefined
     try {
@@ -924,6 +887,7 @@ export class GdPracticeService extends TypertRemoteService {
     }
     run.finishedAt = Date.now()
     if (updated !== undefined) this.publish(run, { type: 'attempt', attempt: updated })
+    run.status = 'failed'
     run.finish()
   }
 

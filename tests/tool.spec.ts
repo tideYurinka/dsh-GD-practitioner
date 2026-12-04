@@ -16,7 +16,12 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import type { DrillAttempt, SubmitDrillAttempt } from '../src/attempt/model'
+import {
+  COACH_HIDDEN_TIMING_KEYS,
+  CoachAttemptDetailSchema,
+  type DrillAttempt,
+  type SubmitDrillAttempt,
+} from '../src/attempt/model'
 import { SOURCE_EXCERPT_MAX_CHARS } from '../src/deck/view'
 import { createPracticeTool } from '../src/host/practice-tool'
 import { createHost, outerAgent, PROBE_TOOL_NAME, type HostHarness } from './helpers/host'
@@ -309,6 +314,56 @@ describe('gd_practice attempt history', () => {
         .catch((error: unknown) => error)
       const refused = await toolFailure(h, { action: 'get_attempt_detail', attemptId: 'missing-attempt' })
       expect(refused.message).toBe(remoteErrorOf(remoteFailure)?.message)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('never hands a Coach Agent the timing metrics of an attempt', async () => {
+    const h = await createHost()
+    try {
+      const attempt = await completedAttempt(h, { comprehensionTimeMs: 3210 })
+      const coach = h.coach.agents[0]
+      if (coach === undefined) throw new Error('the first Coach Agent was not created')
+
+      const coached = (await runTool(h, { action: 'get_attempt_detail', attemptId: attempt.id }, coach))
+        .data as { attempt: Record<string, unknown>; followUps: unknown[] }
+      expect(CoachAttemptDetailSchema.safeParse(coached).success).toBe(true)
+      for (const key of COACH_HIDDEN_TIMING_KEYS) {
+        expect(coached.attempt).not.toHaveProperty(key)
+      }
+      expect(coached.attempt.editedTranscript).toBe(SUBMISSION.editedTranscript)
+      expect(coached.attempt.sessionId).toBe(attempt.sessionId)
+
+      // Every attempt snapshot the tool hands a Coach is timing-free, including
+      // the history page.
+      const coachedPage = (await runTool(h, { action: 'list_attempts', deckId: 'sample-deck' }, coach))
+        .data as { attempts: Array<Record<string, unknown>> }
+      expect(coachedPage.attempts).toHaveLength(1)
+      for (const key of COACH_HIDDEN_TIMING_KEYS) {
+        expect(coachedPage.attempts[0]).not.toHaveProperty(key)
+      }
+      expect(CoachAttemptDetailSchema.shape.attempt.safeParse(coachedPage.attempts[0]).success).toBe(true)
+
+      // The browser still reads the durable record, and an outer host Agent is
+      // not a Coach: both keep every timing metric.
+      expect((await h.service.getAttemptDetail(attempt.id, signal)).attempt).toMatchObject({
+        waitTimeMs: 1200,
+        speakingTimeMs: 45_000,
+        comprehensionTimeMs: 3210,
+      })
+      const outer = (await runTool(
+        h,
+        { action: 'get_attempt_detail', attemptId: attempt.id },
+        outerAgent({ id: 'outer-history' }),
+      )).data as { attempt: DrillAttempt }
+      expect(outer.attempt).toMatchObject({ waitTimeMs: 1200, speakingTimeMs: 45_000, comprehensionTimeMs: 3210 })
+      const outerPage = (await runTool(
+        h,
+        { action: 'list_attempts', deckId: 'sample-deck' },
+        outerAgent({ id: 'outer-history' }),
+      )).data as { attempts: DrillAttempt[] }
+      expect(outerPage.attempts[0]).toMatchObject({ waitTimeMs: 1200, speakingTimeMs: 45_000 })
     } finally {
       await h.cleanup()
     }

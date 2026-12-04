@@ -43,6 +43,7 @@ import {
   type ScenarioDetail,
   type SourceExcerpt,
 } from './deck/view'
+import { DrillPreferencesSchema, type DrillPreferences } from './settings'
 
 export const GD_PRACTICE_PACKAGE = '@local/dsh-gd-practitioner'
 export const GD_PRACTICE_NAMESPACE = 'gdPractice'
@@ -51,6 +52,7 @@ const DECK_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 
 /** Mounted Client namespace for `ctx.remote.gdPractice`. */
 export interface GdPracticeNamespace {
+  getPreferences(signal?: AbortSignal): Promise<RemoteResult<DrillPreferences>>
   listDecks(signal?: AbortSignal): Promise<RemoteResult<DeckList>>
   reloadDecks(signal?: AbortSignal): Promise<RemoteResult<DeckList>>
   getDeckOverview(deckId: string, signal?: AbortSignal): Promise<RemoteResult<DeckOverview>>
@@ -133,6 +135,11 @@ function streamMethod(
 }
 
 const methods: TypertRemoteSpec['methods'] = {
+  [`${GD_PRACTICE_NAMESPACE}/getPreferences`]: unaryMethod(
+    'Read the plugin settings the browser face applies: speech provider preference and default reveal pace.',
+    [],
+    strictCodec(DrillPreferencesSchema, `${GD_PRACTICE_PACKAGE}#getPreferences:result`, 'plugin preferences'),
+  ),
   [`${GD_PRACTICE_NAMESPACE}/listDecks`]: unaryMethod(
     'List the loadable Scenario Decks under the configured decks root.',
     [],

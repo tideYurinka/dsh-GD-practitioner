@@ -445,6 +445,29 @@ describe('Scenario Tree readiness dashboard', () => {
     expect(screen.getAllByTestId('gd-timer')[1]).toHaveTextContent('0.0s')
   })
 
+  it('keeps a history longer than the Agent page bound complete in the tree', async () => {
+    const { api } = await mountTree()
+    // 22 rows on the open card and 3 on a removed card: only the 20 newest rows
+    // carry a 1.0s wait, so a truncated history would show 1.5s instead of 1.4s.
+    for (let index = 0; index < 25; index += 1) {
+      await record(api, completed({
+        id: `attempt-${index}`,
+        scenarioId: index < 3 ? 'sc-99-removed' : OPENING,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+        waitTimeMs: index < 20 ? 1000 : 3000,
+      }))
+    }
+
+    expect(overview()).toHaveTextContent('Practiced 1/2')
+    expect(screen.getByTestId('gd-metric-wait')).toHaveTextContent('Avg wait 1.4s')
+    expect(screen.getByRole('button', { name: /Opening summary/ })).toHaveTextContent('22 attempts')
+    expect(screen.getAllByTestId('gd-attempt-row')).toHaveLength(22)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archived Scenarios (3)' }))
+    const archived = screen.getAllByTestId('gd-attempt-row').slice(22)
+    expect(archived).toHaveLength(3)
+  })
+
   it('counts a completed attempt without scored dimensions as practiced', async () => {
     const { api } = await mountTree()
     await record(api, completed({

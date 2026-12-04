@@ -1,9 +1,10 @@
 /**
  * Coach Agent prompt contract for turn 1. Timing metrics are structurally
- * absent: this module never receives them, so no template can leak them.
+ * absent: this module only receives the attempt fields a prompt may read, so
+ * no template can leak them.
  */
 import type { Config } from '../config'
-import type { DrillAttempt } from '../attempt/model'
+import type { ScenarioSnapshot } from '../attempt/model'
 import type { LoadedDeck } from '../deck/loader'
 import type { ScenarioCard, SourceEntry, SpeakingCard } from '../deck/schemas'
 
@@ -124,15 +125,23 @@ export function followUpSystemPrompt(config: Config): string {
   ].join('\n')
 }
 
+/** The attempt slice a Turn 1 prompt may read; no timing metric is part of it. */
+export interface Turn1Attempt {
+  readonly scenarioId: string
+  readonly scenarioSnapshot: ScenarioSnapshot
+  readonly rawTranscript?: string | undefined
+  readonly editedTranscript: string
+}
+
 /**
  * Turn 1 user prompt: scenario context, optional strategy material, and the
- * student's transcript. Deliberately receives no timing fields.
+ * student's transcript.
  *
  * @param deck - deck supplying stage labels and the source catalog.
- * @param attempt - persisted attempt with its immutable scenario snapshot.
+ * @param attempt - the prompt-visible slice of the persisted attempt.
  * @returns the user-turn prompt text.
  */
-export function turn1Prompt(deck: LoadedDeck, attempt: DrillAttempt): string {
+export function turn1Prompt(deck: LoadedDeck, attempt: Turn1Attempt): string {
   const card = deck.scenarios.find(loaded => loaded.card.id === attempt.scenarioId)?.card
   const snapshot = attempt.scenarioSnapshot
   const stageLabel = deck.meta.stages.find(stage => stage.id === snapshot.stage)?.label ?? snapshot.stage

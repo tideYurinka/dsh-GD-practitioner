@@ -57,22 +57,33 @@ export class AttemptStore {
   }
 
   /**
-   * Read one deck's attempts, newest first. Insertion order breaks ties so two
+   * Every attempt of one deck, newest first. Insertion order breaks ties so two
    * attempts persisted inside the same millisecond still list deterministically.
    *
    * @param deckId - deck whose history is read.
-   * @param limit - maximum rows returned.
-   * @returns the bounded page, newest first.
+   * @returns the complete history, newest first.
    */
-  list(deckId: string, limit: number): DrillAttempt[] {
+  history(deckId: string): DrillAttempt[] {
     const rows: Array<{ attempt: DrillAttempt; index: number }> = []
     let index = 0
     for (const [, attempt] of this.table.entries()) {
       if (attempt.deckId === deckId) rows.push({ attempt, index })
       index += 1
     }
-    rows.sort((left, right) => right.attempt.createdAt.localeCompare(left.attempt.createdAt) || right.index - left.index)
-    return rows.slice(0, limit).map(row => row.attempt)
+    return rows
+      .sort((left, right) => right.attempt.createdAt.localeCompare(left.attempt.createdAt) || right.index - left.index)
+      .map(row => row.attempt)
+  }
+
+  /**
+   * Read one bounded page of a deck's attempts, newest first.
+   *
+   * @param deckId - deck whose history is read.
+   * @param limit - maximum rows returned.
+   * @returns the bounded page, newest first.
+   */
+  list(deckId: string, limit: number): DrillAttempt[] {
+    return this.history(deckId).slice(0, limit)
   }
 
   /**

@@ -168,7 +168,17 @@ export function DrillWorkspace({
     if (stateRef.current.phase !== 'speaking') return
     dispatch(startedDuringReveal.current
       ? { type: 'RESUME_REVEAL', now: Date.now() }
-      : { type: 'CANCEL_VOICE' })
+      : { type: 'CANCEL_TURN' })
+  }
+
+  /** A hold abandoned mid-flight: release the microphone without transcribing. */
+  const cancelPushToTalk = (): void => {
+    if (!pttActive.current) return
+    pttActive.current = false
+    clearPttTimer()
+    captureGeneration.current++
+    detachCapture()?.dispose()
+    abandonVoiceTurn()
   }
 
   const startCapture = async (): Promise<void> => {
@@ -339,12 +349,12 @@ export function DrillWorkspace({
     releaseVoice()
     if (phase === 'speaking') {
       setVoiceHint(t('voice.cancelled'))
-      dispatch({ type: 'ABORT_VOICE', returnTo: 'waiting' })
+      dispatch({ type: 'CANCEL_TURN' })
       return
     }
     if (phase === 'transcribing') {
       setVoiceHint(t('voice.cancelled'))
-      dispatch({ type: 'ABORT_VOICE', returnTo: 'editing' })
+      dispatch({ type: 'CANCEL_TRANSCRIBING' })
     }
   }
 
@@ -661,9 +671,18 @@ export function DrillWorkspace({
     finishPushToTalk()
   }
 
-  /** A hold that leaves the button is abandoned, not transcribed. */
-  const handlePrimaryPointerOut = (): void => {
-    if (inFollowUp && followUp.phase === 'recording') followUp.cancel()
+  /**
+   * A hold that leaves the button is abandoned, not transcribed. A mouse release
+   * outside the button never reaches `pointerup`, so the formal PTT has to end
+   * here as well; touch keeps an implicit capture and never fires this mid-hold.
+   */
+  const handlePrimaryPointerOut = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (inFollowUp) {
+      if (followUp.phase === 'recording') followUp.cancel()
+      return
+    }
+    if (event.pointerType === 'touch') return
+    cancelPushToTalk()
   }
 
   const handlePrimaryClick = (): void => {

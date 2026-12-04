@@ -3,7 +3,7 @@
  * Client seam: the keyboard drill loop of `<ScenarioDrillView />` driven by the
  * real synthetic deck through the Host projections, with fake timers.
  */
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -11,7 +11,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScenarioDrillView } from '../src/client/ScenarioDrillView'
 import type { DrillSubmission } from '../src/client/drill'
 import type { GdPracticeApi } from '../src/client/api'
+import { writeRevealWpm } from '../src/client/preferences'
 import { en, NS, type ViewKey } from '../src/client/locale'
+import type { DrillPreferences } from '../src/settings'
 import { fileBackedApi } from './helpers/fixture'
 import { createWorkspace, type TestWorkspace } from './helpers/workspace'
 
@@ -48,6 +50,7 @@ function reachWaiting(): void {
 interface MountOptions {
   onSubmitAttempt?: (submission: DrillSubmission) => void
   fakeTimers?: boolean
+  preferences?: DrillPreferences
   prepare?: (workspace: TestWorkspace) => Promise<void>
 }
 
@@ -65,7 +68,7 @@ describe('Scenario Drill keyboard loop', () => {
   async function mountDrill(options: MountOptions = {}): Promise<GdPracticeApi> {
     workspace = await createWorkspace()
     await options.prepare?.(workspace)
-    const api = fileBackedApi(workspace.root, workspace.decksRoot)
+    const api = fileBackedApi(workspace.root, workspace.decksRoot, options.preferences)
     render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} onSubmitAttempt={options.onSubmitAttempt} />)
     await screen.findByRole('heading', {
       level: 2,
@@ -444,6 +447,21 @@ describe('Scenario Drill keyboard loop', () => {
       level: 2,
       name: 'Opening summary on bus fleet turnaround bottlenecks',
     })
+    expect(screen.getByLabelText('Reveal pace')).toHaveValue('120')
+  })
+
+  it('uses the Host default pace until this browser stores its own choice', async () => {
+    const api = await mountDrill({ fakeTimers: false, preferences: { defaultWpm: 180 } })
+    await waitFor(() => { expect(screen.getByLabelText('Reveal pace')).toHaveValue('180') })
+
+    cleanup()
+    writeRevealWpm(120)
+    render(<ScenarioDrillView sessionId="test-session" api={api} t={enT} />)
+    await screen.findByRole('heading', {
+      level: 2,
+      name: 'Opening summary on bus fleet turnaround bottlenecks',
+    })
+    // The stored choice owns the pace; the Host default only fills the gap.
     expect(screen.getByLabelText('Reveal pace')).toHaveValue('120')
   })
 })

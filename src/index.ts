@@ -6,7 +6,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-fs'
-import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-typert-registry'
@@ -40,15 +39,4 @@ export function apply(ctx: Context, config: Config): void {
   // Registered before any Coach Agent exists, so `tools.restrict({ allow:
   // ['gd_practice'] })` resolves the name the Coach surface whitelists.
   ctx.tools.register(createPracticeTool(service))
-  if (config.speechProviderId !== undefined) {
-    // The browser half cannot read its plugin-row config; carry the preference
-    // through the one supported page-injection channel.
-    ctx.on('webserver/index-inject', (table) => {
-      table.push({
-        kind: 'global',
-        name: '__GD_PRACTITIONER_SPEECH_PROVIDER__',
-        value: config.speechProviderId,
-      })
-    })
-  }
 }

@@ -150,6 +150,7 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
   }
 
   const api: GdPracticeApi = {
+    getPreferences: base.getPreferences,
     listDecks: base.listDecks,
     reloadDecks: base.reloadDecks,
     getDeckOverview: base.getDeckOverview,

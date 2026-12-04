@@ -205,7 +205,7 @@ export function sortScenarios(
         if (leftScore !== rightScore) {
           if (leftScore === undefined) return -1
           if (rightScore === undefined) return 1
-          if (leftScore !== rightScore) return leftScore - rightScore
+          return leftScore - rightScore
         }
         const waitDelta = (rightEntry?.latestWaitMs ?? 0) - (leftEntry?.latestWaitMs ?? 0)
         return waitDelta !== 0 ? waitDelta : byOrder(left, right)

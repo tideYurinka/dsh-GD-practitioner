@@ -259,6 +259,7 @@ describe('Host deck browsing seam', () => {
       'gdPractice/followStore',
       'gdPractice/getAttemptDetail',
       'gdPractice/getDeckOverview',
+      'gdPractice/getPreferences',
       'gdPractice/getScenarioDetail',
       'gdPractice/getSourceExcerpt',
       'gdPractice/listAttempts',
@@ -270,7 +271,7 @@ describe('Host deck browsing seam', () => {
       'gdPractice/submitDrillAttempt',
       'gdPractice/updateAttemptNote',
     ])
-    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(15)
+    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(16)
     expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followAttemptStream'))
       .toMatchObject({ mode: 'stream' })
     expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followStore'))
@@ -311,16 +312,28 @@ describe('Host deck browsing seam', () => {
     expect(excerpt.value).toMatchObject({ source: { tag: 'M' }, truncated: false })
   })
 
-  it('carries the configured speech provider preference into the browser page', async () => {
+  it('serves the browser preferences through the same Remote contract and no page global', async () => {
     workspace = await createWorkspace()
     const ctx = new Context()
-    await mount(ctx, workspace.root, workspace.decksRoot, { speechProviderId: 'sensevoice' })
+    await mount(ctx, workspace.root, workspace.decksRoot, { speechProviderId: 'sensevoice', defaultWpm: 180 })
 
+    expect(await ctx.gdPractice.getPreferences(signal)).toEqual({
+      speechProviderId: 'sensevoice',
+      defaultWpm: 180,
+    })
+    // The browser half reads these settings through Remote; the page carries
+    // no plugin-owned global.
     const table: IndexInjection[] = []
     ctx.emit('webserver/index-inject', table)
-    expect(table).toEqual([
-      { kind: 'global', name: '__GD_PRACTITIONER_SPEECH_PROVIDER__', value: 'sensevoice' },
-    ])
+    expect(table).toEqual([])
+  })
+
+  it('omits an unset speech provider preference from the served settings', async () => {
+    workspace = await createWorkspace()
+    const ctx = new Context()
+    await mount(ctx, workspace.root, workspace.decksRoot)
+
+    expect(await ctx.gdPractice.getPreferences(signal)).toEqual({ defaultWpm: 150 })
   })
 
   it('validates configuration defaults and rejects unsupported values', () => {

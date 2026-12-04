@@ -8,8 +8,9 @@
  * names this tool can dispatch.
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
-import { ATTEMPT_LIST_LIMIT } from '../attempt/model'
+import { ATTEMPT_LIST_LIMIT, coachAttemptOf } from '../attempt/model'
 import type { GdPracticeService } from './service'
 
 export const GD_PRACTICE_TOOL_NAME = 'gd_practice'
@@ -147,13 +148,19 @@ export function createPracticeTool(service: GdPracticeService): ToolDefinition {
           const limit = attemptLimit(args.limit)
           // One row past the page proves whether anything was cut.
           const page = await service.listAttempts({ deckId: identifier(args.deckId, 'deckId'), limit: limit + 1 }, signal)
+          const attempts = page.attempts.slice(0, limit)
           return jsonResult(args.action, {
-            attempts: page.attempts.slice(0, limit),
+            attempts: coachCaller(exec) ? attempts.map(coachAttemptOf) : attempts,
             truncated: page.attempts.length > limit,
           })
         }
-        case 'get_attempt_detail':
-          return jsonResult(args.action, await service.getAttemptDetail(identifier(args.attemptId, 'attemptId'), signal))
+        case 'get_attempt_detail': {
+          const detail = await service.getAttemptDetail(identifier(args.attemptId, 'attemptId'), signal)
+          // A Coach Agent reads the same detail without the timing metrics.
+          return jsonResult(args.action, coachCaller(exec)
+            ? { attempt: coachAttemptOf(detail.attempt), followUps: detail.followUps }
+            : detail)
+        }
         case 'update_attempt_note':
           return jsonResult(args.action, await service.writeAttemptNote(
             exec.agent,
@@ -171,11 +178,15 @@ function jsonResult(action: PracticeToolAction, data: unknown): PracticeToolResu
   return { action, data: JSON.parse(JSON.stringify(data)) as Json }
 }
 
+/** A subagent-origin Session is a Coach Agent, whose attempt views carry no timing metrics. */
+function coachCaller(exec: { readonly agent?: Agent | undefined }): boolean {
+  return exec.agent?.session.header?.origin === 'subagent'
+}
+
 /**
  * Read one action-scoped identifier, failing with the parameter the model left
  * out rather than a downstream "not found".
- */
-function requireIdentifier(value: string | undefined, name: string, action: string): string {
+ */function requireIdentifier(value: string | undefined, name: string, action: string): string {
   if (value === undefined || value === '') {
     throw new Error(`gd_practice: action "${action}" requires parameter "${name}"`)
   }

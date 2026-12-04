@@ -70,6 +70,7 @@ export function createRemoteApi(ctx: Context, ensureMounted: () => Promise<unkno
     }
   }
   return {
+    getPreferences: signal => unwrap(() => ctx.remote.gdPractice.getPreferences(signal)),
     listDecks: signal => unwrap(() => ctx.remote.gdPractice.listDecks(signal)),
     reloadDecks: signal => unwrap(() => ctx.remote.gdPractice.reloadDecks(signal)),
     getDeckOverview: (deckId, signal) => unwrap(() => ctx.remote.gdPractice.getDeckOverview(deckId, signal)),

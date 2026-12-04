@@ -1,5 +1,6 @@
 /** Plugin configuration declared in the Cordis patch and validated on activation. */
 import { z } from 'zod'
+import { RevealWpmSchema } from './settings'
 
 export const ConfigSchema = z.strictObject({
   /** Directory holding one child directory per Scenario Deck, relative to the workspace filesystem. */
@@ -18,7 +19,7 @@ export const ConfigSchema = z.strictObject({
   /** Speech provider preferred for voice attempts; the DSH default is used when absent. */
   speechProviderId: z.string().min(1).optional(),
   /** Latest-turn reveal pace in words per minute. */
-  defaultWpm: z.union([z.literal(120), z.literal(150), z.literal(180)]).default(150),
+  defaultWpm: RevealWpmSchema.default(150),
 })
 
 export type Config = z.infer<typeof ConfigSchema>

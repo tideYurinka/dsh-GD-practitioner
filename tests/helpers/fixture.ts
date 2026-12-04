@@ -15,6 +15,7 @@ import type {
 import { createRemoteApi, type GdPracticeApi } from '../../src/client/api'
 import { loadDecks, type DeckCatalog, type DeckSource, type DeckSourceEntry } from '../../src/deck/loader'
 import { toDeckList, toDeckOverview, toScenarioDetail, toSourceExcerpt } from '../../src/deck/project'
+import type { DrillPreferences } from '../../src/settings'
 
 /**
  * A plain Node filesystem source rooted at one directory. It mirrors the
@@ -53,12 +54,22 @@ export function nodeDeckSource(root: string): DeckSource {
  * live feed live in memory so two views can share one seam.
  */
 export interface FileBackedApi extends GdPracticeApi {
-  /** Store one attempt as another tab would, and push the new page to followers. */
+  /** Store one attempt as another tab would, and push the new history to followers. */
   putAttempt(attempt: DrillAttempt): void
 }
 
-/** A cached, reloadable API over a real fixture directory. */
-export function fileBackedApi(root: string, decksRoot: string): FileBackedApi {
+/**
+ * A cached, reloadable API over a real fixture directory.
+ *
+ * @param root - workspace the deck paths resolve against.
+ * @param decksRoot - decks directory inside that workspace.
+ * @param preferences - plugin settings the Host would serve; the browser defaults apply without any.
+ */
+export function fileBackedApi(
+  root: string,
+  decksRoot: string,
+  preferences: DrillPreferences = { defaultWpm: 150 },
+): FileBackedApi {
   let catalog: Promise<DeckCatalog> | undefined
   const scan = (): Promise<DeckCatalog> => loadDecks(nodeDeckSource(root), decksRoot)
   const current = (): Promise<DeckCatalog> => {
@@ -67,10 +78,13 @@ export function fileBackedApi(root: string, decksRoot: string): FileBackedApi {
   }
   const attempts = new Map<string, DrillAttempt>()
   const store = new StoreFeed(() => [...attempts.values()])
-  const page = (deckId: string): AttemptList => ({
+  const history = (deckId: string): AttemptList => ({
     attempts: store.page().filter(attempt => attempt.deckId === deckId),
   })
   return {
+    async getPreferences() {
+      return preferences
+    },
     async listDecks() {
       return toDeckList(await current())
     },
@@ -152,7 +166,7 @@ export function fileBackedApi(root: string, decksRoot: string): FileBackedApi {
       return
     },
     followStore(deckId, signal) {
-      return store.follow(deckId, page(deckId), signal)
+      return store.follow(deckId, history(deckId), signal)
     },
     putAttempt(attempt) {
       attempts.set(attempt.id, attempt)
@@ -274,6 +288,7 @@ export function remoteBackedApi(backing: GdPracticeApi): { api: GdPracticeApi; m
         return async () => {}
       },
       gdPractice: {
+        getPreferences: () => ok(() => backing.getPreferences()),
         listDecks: () => ok(() => backing.listDecks()),
         reloadDecks: () => ok(() => backing.reloadDecks()),
         getDeckOverview: (deckId: string) => ok(() => backing.getDeckOverview(deckId)),

@@ -4,7 +4,14 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
-import { DrillAttemptSchema, type DrillAttempt, type SubmitDrillAttempt } from '../src/attempt/model'
+import {
+  ATTEMPT_LIST_LIMIT,
+  DrillAttemptSchema,
+  type AttemptStreamEvent,
+  type DrillAttempt,
+  type StoreEvent,
+  type SubmitDrillAttempt,
+} from '../src/attempt/model'
 import { HOST_RESTARTED } from '../src/host/attempt-store'
 import { COACH_ERROR } from '../src/host/service'
 import { createHost, outerAgent, PROBE_TOOL_NAME, type HostHarness } from './helpers/host'
@@ -373,6 +380,75 @@ describe('Drill Attempt persistence and Coach Agent lifecycle', () => {
         expect((await snapshot(h, attempt.id)).status).toBe('completed')
         expect(h.coach.disposed).toHaveLength(1)
       })
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('delivers the terminal snapshot to a follower that resumes while the result is persisted', async () => {
+    const h = await host()
+    try {
+      const attempt = await h.service.submitDrillAttempt(submitting(), signal)
+      await h.coach.whenPrompted()
+      h.coach.chunks(VALID_REVIEW)
+      // The completion has already started here and its store write is still in
+      // flight: with a status flip before the write, this follower would see a
+      // terminal run, stop, and never receive the terminal snapshot.
+      h.coach.finish()
+
+      const frames: AttemptStreamEvent[] = []
+      for await (const event of h.service.followAttemptStream(attempt.id, signal)) frames.push(event)
+
+      const snapshots = frames.filter(
+        (event): event is Extract<AttemptStreamEvent, { type: 'attempt' }> => event.type === 'attempt',
+      )
+      expect(snapshots.at(-1)?.attempt.status).toBe('completed')
+      expect(snapshots.at(-1)?.attempt.evaluation?.rawMarkdown).toBe(VALID_REVIEW)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  it('streams a deck complete history while list_attempts keeps its bounded page', async () => {
+    const h = await host()
+    try {
+      for (let index = 0; index < 25; index += 1) {
+        const attempt = await h.service.submitDrillAttempt(submitting(), signal)
+        await h.coach.whenPrompted()
+        h.coach.finish()
+        expect(DrillAttemptSchema.safeParse(attempt).success).toBe(true)
+      }
+      // Every write lands before the stream is read, so the assertions below
+      // compare against a settled history.
+      await vi.waitFor(async () => {
+        const page = await h.service.listAttempts({ deckId: 'sample-deck', limit: 50 }, signal)
+        expect(page.attempts).toHaveLength(25)
+        expect(page.attempts.every(candidate => candidate.status === 'completed')).toBe(true)
+      })
+
+      const controller = new AbortController()
+      const frames: StoreEvent[] = []
+      const follower = (async () => {
+        for await (const event of h.service.followStore('sample-deck', controller.signal)) frames.push(event)
+      })()
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(frames).toHaveLength(1)
+      expect(frames[0]?.type).toBe('attempts')
+      if (frames[0]?.type !== 'attempts') throw new Error('the first store frame was not an attempt history')
+      expect(frames[0].attempts).toHaveLength(25)
+
+      // A later change republishes the whole history, not the bounded Agent page.
+      await h.service.submitDrillAttempt(submitting(), signal)
+      await vi.waitFor(() => { expect(frames).toHaveLength(2) })
+      controller.abort()
+      await follower
+      const latest = frames[1]
+      if (latest?.type !== 'attempts') throw new Error('the second store frame was not an attempt history')
+      expect(latest.attempts).toHaveLength(26)
+
+      // The Agent-facing read keeps its own bound.
+      expect((await h.service.listAttempts({ deckId: 'sample-deck' }, signal)).attempts)
+        .toHaveLength(ATTEMPT_LIST_LIMIT)
     } finally {
       await h.cleanup()
     }

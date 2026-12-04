@@ -3,8 +3,8 @@
  * `storageDomain` record, the Remote result, and the stream snapshot, so the
  * browser never sees a shape the Host did not persist.
  *
- * Timing metrics live on the record for the student's own history, but the
- * Coach Agent prompt is assembled without them.
+ * Timing metrics live on the record for the student's own history; every
+ * Coach-facing read is built through {@link coachAttemptOf}, which removes them.
  */
 import { z } from 'zod'
 
@@ -90,7 +90,7 @@ export const AttemptListSchema = z.strictObject({
   attempts: z.array(DrillAttemptSchema),
 })
 
-/** What one deck's store followers receive: a fresh page, or "the decks moved". */
+/** What one deck's store followers receive: the deck's complete history, or "the decks moved". */
 export const StoreEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('attempts'), attempts: z.array(DrillAttemptSchema) }),
   z.strictObject({ type: z.literal('decks-reloaded') }),
@@ -128,6 +128,32 @@ export const AttemptDetailSchema = z.strictObject({
   followUps: z.array(FollowUpMessageSchema),
 })
 
+/** Timing metrics a Coach Agent must never observe, in any prompt or tool result. */
+export const COACH_HIDDEN_TIMING_KEYS = ['waitTimeMs', 'speakingTimeMs', 'comprehensionTimeMs'] as const
+
+/** Drill Attempt snapshot a Coach Agent may read: the timing metrics are absent. */
+export const CoachAttemptDetailSchema = z.strictObject({
+  attempt: DrillAttemptSchema.omit({ waitTimeMs: true, speakingTimeMs: true, comprehensionTimeMs: true }),
+  followUps: z.array(FollowUpMessageSchema),
+})
+
+/**
+ * Drop every timing metric from one attempt snapshot. Coach-facing reads build
+ * their view through this instead of trusting a prompt instruction.
+ *
+ * @param attempt - the durable record.
+ * @returns the same attempt without its timing fields.
+ */
+export function coachAttemptOf(attempt: DrillAttempt): CoachAttempt {
+  const {
+    comprehensionTimeMs: _comprehensionTimeMs,
+    speakingTimeMs: _speakingTimeMs,
+    waitTimeMs: _waitTimeMs,
+    ...visible
+  } = attempt
+  return visible
+}
+
 /** One follow-up question the student asks about a finished attempt. */
 export const SendFollowUpSchema = z.strictObject({
   attemptId: z.string().min(1),
@@ -150,6 +176,8 @@ export type SubmitDrillAttempt = z.infer<typeof SubmitDrillAttemptSchema>
 export type AttemptStreamEvent = z.infer<typeof AttemptStreamEventSchema>
 export type FollowUpMessage = z.infer<typeof FollowUpMessageSchema>
 export type AttemptDetail = z.infer<typeof AttemptDetailSchema>
+export type CoachAttemptDetail = z.infer<typeof CoachAttemptDetailSchema>
+export type CoachAttempt = CoachAttemptDetail['attempt']
 export type SendFollowUp = z.infer<typeof SendFollowUpSchema>
 export type FollowUpStreamEvent = z.infer<typeof FollowUpStreamEventSchema>
 export type ListAttempts = z.infer<typeof ListAttemptsSchema>

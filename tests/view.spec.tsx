@@ -207,6 +207,7 @@ describe('Scenario Drill browse view', () => {
 
   it('reports a load failure and recovers through the retry action', async () => {
     const failing: GdPracticeApi = {
+      getPreferences: () => Promise.resolve({ defaultWpm: 150 }),
       listDecks: () => Promise.reject(new Error('network down')),
       reloadDecks: () => Promise.resolve({ decks: [], warnings: [] }),
       getDeckOverview: () => Promise.reject(new Error('unused')),

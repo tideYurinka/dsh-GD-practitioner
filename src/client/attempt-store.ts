@@ -1,8 +1,8 @@
 /**
  * Live Drill Attempt history for the selected deck. The `followStore` stream
- * opens with the current page and then pushes one page per change, so it is
- * both the cold read and the live feed: a second bounded read could only race
- * it back to older data.
+ * opens with the deck's complete history and then pushes it again on every
+ * change, so it is both the cold read and the live feed: a second read could
+ * only race it back to older data.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { DrillAttempt } from '../attempt/model'

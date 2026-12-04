@@ -35,6 +35,7 @@ import { messageOf } from './message'
 import {
   REVEAL_WPM_OPTIONS,
   readRevealWpm,
+  readStoredRevealWpm,
   toRevealWpm,
   writeRevealWpm,
   type RevealWpm,
@@ -50,8 +51,6 @@ export type ScenarioDrillViewProps = PropsLocale<typeof NS> & {
   speech?: SpeechPort
   /** Browser microphone seam; absent renders pure-keyboard mode. */
   audio?: AudioCapturePort
-  /** Plugin-configured provider preference; DSH's persisted selection is the fallback. */
-  preferredSpeechProviderId?: string
   /** Outer Session that owns the submission provenance. */
   sessionId: string
   /** Consumer for a finished drill response; the view itself never persists attempts. */
@@ -66,7 +65,6 @@ export function ScenarioDrillView({
   api,
   speech,
   audio,
-  preferredSpeechProviderId,
   sessionId,
   t,
   onSubmitAttempt,
@@ -89,10 +87,25 @@ export function ScenarioDrillView({
   const [reloading, setReloading] = useState(false)
   const [warningsOpen, setWarningsOpen] = useState(false)
   const [wpm, setWpm] = useState<RevealWpm>(() => readRevealWpm())
+  const [preferredProviderId, setPreferredProviderId] = useState<string | undefined>()
   const [sortMode, setSortMode] = useState<AttemptSortMode>('likelihood')
   const [hidePracticed, setHidePracticed] = useState(false)
-  const voice = useVoiceInput({ speech, audio, preferredProviderId: preferredSpeechProviderId, t })
+  const voice = useVoiceInput({ speech, audio, preferredProviderId, t })
   const store = useAttemptStore(api, selectedDeckId)
+
+  // The plugin row owns the provider preference and the pace this browser has
+  // never chosen; a value already stored on this device outranks the default.
+  useEffect(() => {
+    let live = true
+    api.getPreferences()
+      .then((preferences) => {
+        if (!live) return
+        setPreferredProviderId(preferences.speechProviderId)
+        if (readStoredRevealWpm() === undefined) setWpm(preferences.defaultWpm)
+      })
+      .catch(() => undefined)
+    return () => { live = false }
+  }, [api])
 
   // Playback is controllable from outside (the scenario tree) and closable from
   // inside; either side may drive it without fighting over the same state.

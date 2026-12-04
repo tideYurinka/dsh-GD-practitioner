@@ -10,11 +10,12 @@ import type { SpeechCatalog, TranscriptionRequest } from '@deepseek-ai/dsh-exper
 import type { SpeechProviderId, Transcript } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AudioCapturePort, AudioRecorder, MicStatus } from '../src/client/audio'
-import { AudioCaptureError, encodeWave } from '../src/client/audio'
+import { AudioCaptureError, createBrowserAudioCapture, encodeWave } from '../src/client/audio'
 import { waveLevelOf, type DrillSubmission } from '../src/client/drill'
 import { en, type ViewKey } from '../src/client/locale'
 import { ScenarioDrillView } from '../src/client/ScenarioDrillView'
 import type { SpeechPort } from '../src/client/speech'
+import type { DrillPreferences } from '../src/settings'
 import { fileBackedApi } from './helpers/fixture'
 import { createWorkspace, type TestWorkspace } from './helpers/workspace'
 
@@ -104,6 +105,7 @@ interface FakeSpeech extends SpeechPort {
   catalog: ReturnType<typeof vi.fn>
   follow: ReturnType<typeof vi.fn>
   prepare: ReturnType<typeof vi.fn>
+  cancelPreparation: ReturnType<typeof vi.fn>
   transcribe: ReturnType<typeof vi.fn>
 }
 
@@ -188,7 +190,7 @@ async function hold(key: ' ' | 'Enter' = ' ', ms = 1000): Promise<void> {
 interface MountOptions {
   speech?: SpeechPort
   audio?: AudioCapturePort
-  preferredSpeechProviderId?: string
+  preferences?: DrillPreferences
   onSubmitAttempt?: (submission: DrillSubmission) => void
   fakeTimers?: boolean
 }
@@ -206,7 +208,7 @@ describe('Scenario Drill voice input', () => {
 
   async function mount(options: MountOptions = {}): Promise<{ unmount: () => void }> {
     workspace = await createWorkspace()
-    const api = fileBackedApi(workspace.root, workspace.decksRoot)
+    const api = fileBackedApi(workspace.root, workspace.decksRoot, options.preferences)
     const view = render(
       <ScenarioDrillView
         sessionId="test-session"
@@ -214,7 +216,6 @@ describe('Scenario Drill voice input', () => {
         t={enT}
         speech={options.speech}
         audio={options.audio}
-        preferredSpeechProviderId={options.preferredSpeechProviderId}
         onSubmitAttempt={options.onSubmitAttempt}
       />,
     )
@@ -505,6 +506,53 @@ describe('Scenario Drill voice input', () => {
     expect(drill()).toHaveAttribute('data-phase', 'editing')
   })
 
+  it('abandons a pointer hold that leaves the primary button instead of recording forever', async () => {
+    const speech = speechPort()
+    const audio = audioPort()
+    await mount({ speech, audio })
+    await reachWaiting()
+
+    fireEvent.pointerDown(primary())
+    await flush()
+    advance(1000)
+    expect(drill()).toHaveAttribute('data-phase', 'speaking')
+
+    // A mouse release outside the button never fires `pointerup`, so the hold
+    // has to end here: the microphone closes and nothing is transcribed.
+    fireEvent.pointerOut(primary(), { pointerType: 'mouse' })
+    await flush()
+
+    expect(drill()).toHaveAttribute('data-phase', 'waiting')
+    expect(audio.recorders[0]?.disposed).toBe(true)
+    expect(speech.transcribe).not.toHaveBeenCalled()
+
+    // A later release outside the button is not a second terminal action.
+    fireEvent.pointerUp(primary())
+    await flush()
+    expect(drill()).toHaveAttribute('data-phase', 'waiting')
+    expect(speech.transcribe).not.toHaveBeenCalled()
+  })
+
+  it('keeps a touch hold alive when a pointerout is synthesized', async () => {
+    const speech = speechPort()
+    const audio = audioPort()
+    await mount({ speech, audio })
+    await reachWaiting()
+
+    fireEvent.pointerDown(primary(), { pointerType: 'touch' })
+    await flush()
+    advance(1000)
+    fireEvent.pointerOut(primary(), { pointerType: 'touch' })
+    await flush()
+
+    // Touch keeps an implicit pointer capture, so the hold is still recording.
+    expect(drill()).toHaveAttribute('data-phase', 'speaking')
+    fireEvent.pointerUp(primary(), { pointerType: 'touch' })
+    await flush()
+    expect(drill()).toHaveAttribute('data-phase', 'editing')
+    expect(speech.transcribe).toHaveBeenCalledTimes(1)
+  })
+
   it('interrupts a running reveal with Push-to-Talk and freezes the revealed prefix', async () => {
     const speech = speechPort()
     const audio = audioPort()
@@ -571,7 +619,7 @@ describe('Scenario Drill voice input', () => {
     expect(speech.signals[1]?.aborted).toBe(true)
   })
 
-  it('honors the plugin-configured speech provider preference', async () => {
+  it('honors the speech provider preference served by the plugin settings', async () => {
     const speech = speechPort({
       catalog: catalogOf('ready', [
         providerView(PROVIDER, 'SenseVoice Small', 'ready'),
@@ -579,13 +627,27 @@ describe('Scenario Drill voice input', () => {
       ]),
     })
     const audio = audioPort()
-    await mount({ speech, audio, preferredSpeechProviderId: SECOND_PROVIDER })
+    await mount({ speech, audio, preferences: { defaultWpm: 150, speechProviderId: SECOND_PROVIDER } })
     await reachWaiting()
+    await flush()
 
     expect(screen.getByLabelText('Speech provider')).toHaveValue(SECOND_PROVIDER)
     expect(speech.configure).not.toHaveBeenCalled()
     await hold()
     expect(speech.requests[0]?.providerId).toBe(SECOND_PROVIDER)
+  })
+
+  it('survives a rejected preparation cancel without an unhandled rejection', async () => {
+    const speech = speechPort({ catalog: catalogOf('downloading') })
+    speech.cancelPreparation.mockRejectedValue(new Error('cancel refused'))
+    const audio = audioPort()
+    await mount({ speech, audio, fakeTimers: false })
+
+    fireEvent.click(screen.getByTestId('gd-voice-cancel'))
+    await waitFor(() => {
+      expect(screen.getByTestId('gd-voice-status')).toHaveTextContent('DSH voice input is unavailable')
+    })
+    expect(speech.cancelPreparation).toHaveBeenCalledWith(PROVIDER)
   })
 
   it('honors the host recording-duration cap', async () => {
@@ -708,5 +770,48 @@ describe('browser audio helpers', () => {
     expect(waveLevelOf(0)).toBe(0)
     expect(waveLevelOf(0.64)).toBe(8)
     expect(waveLevelOf(1)).toBe(8)
+  })
+
+  it('closes the AudioContext when the recorder cannot start', async () => {
+    const close = vi.fn(async () => undefined)
+    const track = { stop: vi.fn() }
+    const originalDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const originalRecorder = (globalThis as { MediaRecorder?: unknown }).MediaRecorder
+    const originalAudioContext = (globalThis as { AudioContext?: unknown }).AudioContext
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getTracks: () => [track] }) },
+    })
+    class StubAudioContext {
+      createAnalyser(): { fftSize: number } { return { fftSize: 0 } }
+      createMediaStreamSource(): { connect: () => void } { return { connect: () => undefined } }
+      close = close
+    }
+    ;(globalThis as { AudioContext?: unknown }).AudioContext = StubAudioContext
+
+    const startWith = async (Recorder: unknown): Promise<void> => {
+      ;(globalThis as { MediaRecorder?: unknown }).MediaRecorder = Recorder
+      close.mockClear()
+      track.stop.mockClear()
+      await expect(createBrowserAudioCapture().start()).rejects.toBeInstanceOf(AudioCaptureError)
+      expect(track.stop).toHaveBeenCalledTimes(1)
+      expect(close).toHaveBeenCalledTimes(1)
+    }
+    try {
+      class RejectingConstructor {
+        constructor() { throw new Error('recorder unavailable') }
+      }
+      class RejectingStart {
+        ondataavailable: unknown
+        start(): void { throw new Error('recorder refused') }
+      }
+      await startWith(RejectingConstructor)
+      await startWith(RejectingStart)
+    } finally {
+      if (originalDevices === undefined) delete (navigator as { mediaDevices?: unknown }).mediaDevices
+      else Object.defineProperty(navigator, 'mediaDevices', originalDevices)
+      ;(globalThis as { MediaRecorder?: unknown }).MediaRecorder = originalRecorder
+      ;(globalThis as { AudioContext?: unknown }).AudioContext = originalAudioContext
+    }
   })
 })

@@ -89,9 +89,9 @@ export type DrillAction =
   | { type: 'TRANSCRIPTION_FAILED'; message: string }
   | { type: 'RETRY_TRANSCRIPTION' }
   | { type: 'CANCEL_TRANSCRIBING' }
-  | { type: 'CANCEL_VOICE' }
+  /** Abort the current spoken turn and return to waiting; the recording is discarded. */
+  | { type: 'CANCEL_TURN' }
   | { type: 'RESUME_REVEAL'; now: number }
-  | { type: 'ABORT_VOICE'; returnTo: 'waiting' | 'editing' }
   | { type: 'RERECORD' }
   | { type: 'UPDATE_DRAFT'; text: string }
   | { type: 'SUBMIT'; speakingTimeMs: number }
@@ -283,8 +283,8 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
         transcriptionMessage: undefined,
       }
     }
-    case 'CANCEL_VOICE': {
-      if (state.phase !== 'speaking' || state.inputMode !== 'voice') return state
+    case 'CANCEL_TURN': {
+      if (state.phase !== 'speaking') return state
       return backToWaiting(state)
     }
     case 'RESUME_REVEAL': {
@@ -299,14 +299,6 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
         waitTimeMs: 0,
         revealEnteredAt: action.now,
       }
-    }
-    case 'ABORT_VOICE': {
-      if (action.returnTo === 'editing') {
-        if (state.phase !== 'transcribing') return state
-        return { ...state, phase: 'editing', draft: state.rawTranscript }
-      }
-      if (state.phase !== 'speaking') return state
-      return backToWaiting(state)
     }
     case 'RERECORD': {
       if (state.phase !== 'editing') return state

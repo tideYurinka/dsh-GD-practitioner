@@ -151,10 +151,13 @@ async function startRecording(): Promise<AudioRecorder> {
   let context: AudioContext
   let analyser: AnalyserNode
   let recorder: MediaRecorder
+  // Holds only a successfully constructed context, so the failure path below can
+  // release it without claiming an object the constructor never produced.
+  let opened: AudioContext | undefined
   const samples = new Float32Array(256)
   const chunks: Blob[] = []
   try {
-    context = new AudioContext()
+    context = opened = new AudioContext()
     analyser = context.createAnalyser()
     analyser.fftSize = samples.length
     context.createMediaStreamSource(stream).connect(analyser)
@@ -165,6 +168,9 @@ async function startRecording(): Promise<AudioRecorder> {
     recorder.start()
   } catch (error) {
     for (const track of stream.getTracks()) track.stop()
+    // A live AudioContext outlives the failed recorder, so a failed start has to
+    // close it or the tab leaks one audio graph per attempt.
+    void opened?.close().catch(() => undefined)
     throw new AudioCaptureError('unavailable')
   }
 
