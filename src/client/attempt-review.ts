@@ -25,6 +25,13 @@ export interface AttemptReview {
   viewFor(deckId: string, scenarioId: string): AttemptView | undefined
   submit(submission: DrillSubmission): void
   retry(view: AttemptView): void
+  /**
+   * Forget the card's current attempt without touching stored history, so a
+   * re-drill starts from a clean comprehending cycle instead of resurrecting
+   * the finished review. A still-streaming evaluation keeps running in the
+   * background; its late frames only patch a view that no longer exists.
+   */
+  discard(deckId: string, scenarioId: string): void
 }
 
 export function attemptKey(deckId: string, scenarioId: string): string {
@@ -147,10 +154,20 @@ export function useAttemptReview(api: GdPracticeApi, parentSessionId: string): A
     follows.current.clear()
   }, [api])
 
+  const discard = useCallback((deckId: string, scenarioId: string): void => {
+    const key = attemptKey(deckId, scenarioId)
+    setViews((current) => {
+      if (current[key] === undefined) return current
+      const next = { ...current }
+      delete next[key]
+      return next
+    })
+  }, [])
+
   const viewFor = useCallback(
     (deckId: string, scenarioId: string): AttemptView | undefined => views[attemptKey(deckId, scenarioId)],
     [views],
   )
 
-  return { viewFor, submit, retry }
+  return { viewFor, submit, retry, discard }
 }

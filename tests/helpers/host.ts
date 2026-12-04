@@ -5,7 +5,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { emitAgentEvent, type AgentFactory } from '@deepseek-ai/dsh-agent'
-import type { Agent, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Agent, CreateAgentOptions, ResumeAgentOptions } from '@deepseek-ai/dsh-agent'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
@@ -24,6 +24,79 @@ import { createWorkspace, type TestWorkspace } from './workspace'
 interface PendingTurn {
   readonly agent: Agent
   readonly prompt: string
+  readonly sessionId: string
+  readonly turn: number
+  text: string
+}
+
+/** Minimal persisted-log stand-in for `ctx.sessionPersistence` reads. */
+export class SessionLogs {
+  private readonly logs = new Map<string, Array<Record<string, unknown>>>()
+  private readonly turns = new Map<string, number>()
+  private readonly seqs = new Map<string, number>()
+
+  /** Append one synthetic event to a session's durable log. */
+  append(sessionId: string, type: string, data: unknown): void {
+    const seq = (this.seqs.get(sessionId) ?? 0) + 1
+    this.seqs.set(sessionId, seq)
+    const log = this.logs.get(sessionId)
+    const event = { type, seq, time: Date.now(), data }
+    if (log === undefined) this.logs.set(sessionId, [event])
+    else log.push(event)
+  }
+
+  /** Open a new turn on one session and return its number. */
+  beginTurn(sessionId: string): number {
+    const turn = (this.turns.get(sessionId) ?? 0) + 1
+    this.turns.set(sessionId, turn)
+    this.append(sessionId, 'turn/start', { turn })
+    return turn
+  }
+
+  /** Close one turn with the assistant text the scripted model produced. */
+  endTurn(sessionId: string, turn: number, text: string): void {
+    if (text !== '') {
+      this.append(sessionId, 'assistant/message', {
+        turn,
+        step: 1,
+        message: { role: 'assistant', content: [{ type: 'text', text }] },
+        stream: [],
+      })
+    }
+    this.append(sessionId, 'turn/end', { turn, reason: { kind: 'completed' } })
+  }
+
+  /** Seed one complete follow-up exchange, as a resumed Session would store it. */
+  seedFollowUp(sessionId: string, question: string, answer: string): void {
+    const turn = this.beginTurn(sessionId)
+    this.append(sessionId, 'user/message', {
+      role: 'user',
+      content: [{ type: 'text', text: question }],
+      source: { kind: 'user' },
+    })
+    this.endTurn(sessionId, turn, answer)
+  }
+
+  /** Read the current log of one session. */
+  events(sessionId: string): readonly Record<string, unknown>[] | undefined {
+    const log = this.logs.get(sessionId)
+    return log === undefined ? undefined : [...log]
+  }
+
+  /** The service object the Host reads through `ctx.get('sessionPersistence')`. */
+  readonly service = {
+    open: async (id: unknown): Promise<{
+      read: () => Promise<{ events: readonly Record<string, unknown>[] }>
+      close: () => Promise<void>
+    }> => {
+      const log = this.logs.get(String(id))
+      if (log === undefined) throw new Error(`session "${String(id)}" is not stored`)
+      return {
+        read: async () => ({ events: [...log] }),
+        close: async () => {},
+      }
+    },
+  }
 }
 
 export class CoachHarness {
@@ -33,6 +106,9 @@ export class CoachHarness {
   readonly sections: PromptSection[] = []
   readonly restrictions: ToolRestriction[] = []
   readonly disposed: Agent[] = []
+  readonly resumes: ResumeAgentOptions[] = []
+  /** Native Session logs the Host cold-reads through `ctx.get('sessionPersistence')`. */
+  readonly sessions = new SessionLogs()
   suppressions = 0
   /** When true a new prompt is answered by an empty completed turn. */
   autoReply = false
@@ -53,7 +129,18 @@ export class CoachHarness {
         dispose: async () => { this.disposed.push(agent) },
       }
     },
-    resume: async () => { throw new Error('resume is not used by this ticket') },
+    resume: async (_ownerCtx, options) => {
+      this.resumes.push(options)
+      const agentCtx = this.root.extend()
+      const session = Session.create(options.resumeSessionId)
+      const agent = this.stubAgent(agentCtx, session)
+      this.agents.push(agent)
+      await options.setup?.(agentCtx, agent)
+      return {
+        agent,
+        dispose: async () => { this.disposed.push(agent) },
+      }
+    },
   }
 
   private constructor(private readonly root: Context) {}
@@ -71,8 +158,9 @@ export class CoachHarness {
 
   /** Publish one assistant text delta for the pending turn. */
   chunks(text: string): void {
-    const agent = this.requirePending().agent
-    emitAgentEvent(this.root, agent, 'agent/assistant-stream', {
+    const pending = this.requirePending()
+    pending.text += text
+    emitAgentEvent(this.root, pending.agent, 'agent/assistant-stream', {
       frame: {
         type: 'chunk',
         attemptId: LlmAttemptId('coach-attempt'),
@@ -86,11 +174,19 @@ export class CoachHarness {
 
   /** Close the pending Coach Agent turn; `reason` selects the turn-end variant. */
   finish(reason: 'completed' | 'error' = 'completed'): void {
-    const agent = this.requirePending().agent
-    const session = agent.session
+    const pending = this.requirePending()
+    const session = pending.agent.session
+    if (reason === 'completed') this.sessions.endTurn(pending.sessionId, pending.turn, pending.text)
+    else this.sessions.append(pending.sessionId, 'turn/end', {
+      turn: pending.turn,
+      reason: { kind: 'error', error: { message: 'scripted failure', code: 'UNKNOWN' } },
+    })
     const data = reason === 'completed'
-      ? { turn: 1, reason: { kind: 'completed' as const } }
-      : { turn: 1, reason: { kind: 'error' as const, error: { message: 'scripted failure', code: 'UNKNOWN' } } }
+      ? { turn: pending.turn, reason: { kind: 'completed' as const } }
+      : {
+        turn: pending.turn,
+        reason: { kind: 'error' as const, error: { message: 'scripted failure', code: 'UNKNOWN' } },
+      }
     this.root.emit('session/event', session, {
       type: 'turn/end',
       seq: SessionSeq(session.seq + 1),
@@ -102,8 +198,17 @@ export class CoachHarness {
 
   /** Publish `agent/error` for the pending turn. */
   failTurn(): void {
-    const agent = this.requirePending().agent
-    this.root.emit('agent/error', { agent, turn: 1, step: 1, error: new Error('scripted coach failure') })
+    const pending = this.requirePending()
+    this.sessions.append(pending.sessionId, 'turn/end', {
+      turn: pending.turn,
+      reason: { kind: 'error', error: { message: 'scripted coach failure', code: 'UNKNOWN' } },
+    })
+    this.root.emit('agent/error', {
+      agent: pending.agent,
+      turn: pending.turn,
+      step: 1,
+      error: new Error('scripted coach failure'),
+    })
     this.pending = undefined
   }
 
@@ -119,8 +224,15 @@ export class CoachHarness {
           .filter((block): block is { type: 'text'; text: string } => block.type === 'text')
           .map(block => block.text)
           .join('')
+        const sessionId = session.id
+        const turn = this.sessions.beginTurn(sessionId)
+        this.sessions.append(sessionId, 'user/message', {
+          role: 'user',
+          content: message.content,
+          source: message.source,
+        })
         this.prompts.push(text)
-        this.pending = { agent: handle as Agent, prompt: text }
+        this.pending = { agent: handle as Agent, prompt: text, sessionId, turn, text: '' }
         const pending = this.waiters.splice(0)
         for (const resolve of pending) resolve(text)
       },
@@ -177,6 +289,7 @@ export async function createHost(options: HostOptions = {}): Promise<HostHarness
 
   const coach = CoachHarness.attach(ctx)
   ctx.agents.setFactory(coach.factory)
+  ctx.provide('sessionPersistence', coach.sessions.service as never)
   ctx.provide('systemPrompt', {
     section: (section: PromptSection) => { coach.sections.push(section); return () => {} },
     suppressRuntimeContext: () => { coach.suppressions += 1; return () => {} },

@@ -14,6 +14,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { ATTEMPT_FAILURE_REASONS } from '../attempt/model'
 import type { ScenarioDetail, SpeakingCardView } from '../deck/view'
 import type { SpeechProviderId } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
+import type { GdPracticeApi } from './api'
 import type { AttemptView } from './attempt-review'
 import { AudioCaptureError, audioBase64, type AudioCapturePort, type AudioRecorder } from './audio'
 import {
@@ -30,6 +31,8 @@ import {
   waveLevelOf,
   type DrillSubmission,
 } from './drill'
+import { FollowUpPanel } from './FollowUpPanel'
+import { useFollowUp, useFollowUpPress } from './follow-up'
 import { NS, type ViewKey } from './locale'
 import { messageOf } from './message'
 import type { RevealWpm } from './preferences'
@@ -58,6 +61,7 @@ const FAILURE_KEYS: Record<string, ViewKey> = {
 }
 
 export interface DrillWorkspaceProps {
+  api: GdPracticeApi
   deckId: string
   detail: ScenarioDetail
   /** Deck language hint passed to every formal transcription request. */
@@ -76,6 +80,7 @@ export interface DrillWorkspaceProps {
 }
 
 export function DrillWorkspace({
+  api,
   deckId,
   detail,
   cardLanguage,
@@ -97,6 +102,16 @@ export function DrillWorkspace({
   }, createDrillState)
   const words = state.words
   const voiceMode = voice !== undefined
+  // The follow-up surface activates only once Turn 1 is scored and locked.
+  const followUp = useFollowUp({
+    api,
+    attemptId: attempt?.attemptId,
+    enabled: attempt?.status === 'completed',
+    voice,
+    t,
+  })
+  const followUpPress = useFollowUpPress(followUp, () => { onNavigate(1) })
+  const inFollowUp = state.phase === 'follow_up_ready'
 
   const containerRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -434,7 +449,13 @@ export function DrillWorkspace({
     if (attempt === undefined) return
     if (attempt.status === 'failed' && state.phase === 'evaluating') dispatch({ type: 'ATTEMPT_FAILED' })
     if (attempt.status === 'submitting' && state.phase === 'failed') dispatch({ type: 'ATTEMPT_RETRY_STARTED' })
+    if (attempt.status === 'completed' && state.phase === 'evaluating') dispatch({ type: 'ATTEMPT_COMPLETED' })
   }, [attempt?.status, state.phase])
+
+  // A transcribed follow-up draft must stay unfocused so Space sends it.
+  useEffect(() => {
+    if (followUp.phase === 'draft') containerRef.current?.focus({ preventScroll: true })
+  }, [followUp.phase])
 
   const contentKey = [
     state.phase,
@@ -533,6 +554,8 @@ export function DrillWorkspace({
       case 'transcribing': return { label: t('action.transcribing'), run: undefined }
       case 'editing': return { label: t('action.submit'), run: submit }
       case 'failed': return { label: t('action.retryReview'), run: onRetry }
+      case 'follow_up_ready':
+        return { label: t('action.holdToAsk'), run: () => { followUp.startQuestion() } }
       default: return { label: t('action.submitted'), run: undefined }
     }
   })()
@@ -559,6 +582,12 @@ export function DrillWorkspace({
     if (isEditableTarget(event.target)) return
     if (hasForegroundModal()) return
     if (event.repeat) return
+
+    if (inFollowUp) {
+      // Short Space walks on, long Space records the question; Escape cancels.
+      followUpPress.onKeyDown(event)
+      return
+    }
 
     if (event.key === 'Escape') {
       if (state.phase === 'transcribing') {
@@ -598,10 +627,19 @@ export function DrillWorkspace({
   const handleViewKeyUp = (event: ReactKeyboardEvent<HTMLElement>): void => {
     if (event.nativeEvent.isComposing) return
     if (event.key !== ' ' && event.code !== 'Space') return
+    if (stateRef.current.phase === 'follow_up_ready') {
+      followUpPress.onKeyUp(event)
+      return
+    }
     if (pttActive.current) finishPushToTalk()
   }
 
   const handlePrimaryPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (inFollowUp) {
+      event.preventDefault()
+      followUpPress.onPointerDown()
+      return
+    }
     if (!voiceMode) return
     if (state.phase !== 'waiting' && state.phase !== 'revealing') return
     event.preventDefault()
@@ -609,13 +647,23 @@ export function DrillWorkspace({
   }
 
   const handlePrimaryPointerUp = (): void => {
+    if (inFollowUp) {
+      followUpPress.onPointerUp()
+      return
+    }
     if (!pttActive.current) return
     finishPushToTalk()
   }
 
+  /** A hold that leaves the button is abandoned, not transcribed. */
+  const handlePrimaryPointerOut = (): void => {
+    if (inFollowUp && followUp.phase === 'recording') followUp.cancel()
+  }
+
   const handlePrimaryClick = (): void => {
-    // Pointer holds own the voice start/stop; a synthetic click only drives
-    // keyboard-mode actions and the editing submit.
+    // Pointer holds own the voice start/stop and the follow-up press; a
+    // synthetic click only drives keyboard-mode actions and the editing submit.
+    if (inFollowUp) return
     if (voiceMode && (state.phase === 'waiting' || state.phase === 'revealing')) return
     primary.run?.()
   }
@@ -639,6 +687,7 @@ export function DrillWorkspace({
     || state.phase === 'editing'
     || state.phase === 'evaluating'
     || state.phase === 'failed'
+    || inFollowUp
   const timerValue = state.phase === 'waiting'
     ? formatWait(state.waitTimeMs)
     : timed ? formatSpeaking(state.speakingTimeMs) : '0.0s'
@@ -880,6 +929,10 @@ export function DrillWorkspace({
                 </section>
               )
               : null}
+
+            {inFollowUp
+              ? <FollowUpPanel followUp={followUp} t={t} showPrimary={false} />
+              : null}
           </article>
         </div>
         {showBackToBottom
@@ -957,6 +1010,7 @@ export function DrillWorkspace({
           onPointerDown={handlePrimaryPointerDown}
           onPointerUp={handlePrimaryPointerUp}
           onPointerCancel={handlePrimaryPointerUp}
+          onPointerOut={handlePrimaryPointerOut}
           onClick={handlePrimaryClick}
         >
           {primary.label}
@@ -969,7 +1023,10 @@ export function DrillWorkspace({
           disabled={arrowsBlocked || !canNext}
           onClick={() => { onNavigate(1) }}
         >
-          {t('action.next')} <kbd className={styles.kbd}>→</kbd>
+          {t('action.next')}{' '}
+          <kbd className={inFollowUp ? styles.kbdActive : styles.kbd}>
+            {inFollowUp ? 'Space' : '→'}
+          </kbd>
         </button>
       </footer>
     </section>

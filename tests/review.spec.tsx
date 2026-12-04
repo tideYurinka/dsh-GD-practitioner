@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { AttemptStreamEvent, DrillAttempt, SubmitDrillAttempt } from '../src/attempt/model'
+import type { AttemptStreamEvent, DrillAttempt, FollowUpStreamEvent, SubmitDrillAttempt } from '../src/attempt/model'
 import { ScenarioDrillView } from '../src/client/ScenarioDrillView'
 import type { GdPracticeApi } from '../src/client/api'
 import { en, NS, type ViewKey } from '../src/client/locale'
@@ -39,12 +39,14 @@ function drill(): HTMLElement {
 
 /** One controllable attempt stream the scripted Host hands to the view. */
 class ControlledStream {
+  constructor(private readonly onEvent?: (event: AttemptStreamEvent) => void) {}
   private readonly queue: AttemptStreamEvent[] = []
   private wake: (() => void) | undefined
   private closed = false
   private failure: Error | undefined
 
   push(event: AttemptStreamEvent): void {
+    this.onEvent?.(event)
     this.queue.push(event)
     this.wake?.()
     this.wake = undefined
@@ -88,7 +90,11 @@ interface ScriptedApi {
   readonly submitted: SubmitDrillAttempt[]
   readonly retried: string[]
   readonly released: string[]
+  readonly questions: Array<{ attemptId: string; text: string }>
   readonly signals: Map<string, AbortSignal | undefined>
+  answer(attemptId: string, frames: FollowUpStreamEvent[]): void
+  /** Re-render the mounted view, e.g. to open historical playback. */
+  rerender?: (props: { openAttemptId?: string }) => void
   stream(attemptId: string): ControlledStream
   failSubmissions(times: number): void
   failRetries(times: number): void
@@ -133,9 +139,15 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
   const submitted: SubmitDrillAttempt[] = []
   const retried: string[] = []
   const released: string[] = []
+  const questions: Array<{ attemptId: string; text: string }> = []
+  const answers = new Map<string, FollowUpStreamEvent[]>()
   let counter = 0
   let submitFailures = 0
   let retryFailures = 0
+  /** Keep the store aligned with terminal snapshots the scripted Host publishes. */
+  const record = (event: AttemptStreamEvent): void => {
+    if (event.type === 'attempt') attempts.set(event.attempt.id, event.attempt)
+  }
 
   const api: GdPracticeApi = {
     listDecks: base.listDecks,
@@ -151,7 +163,7 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
       const id = `attempt-${++counter}`
       const attempt = attemptOf(input, id)
       attempts.set(id, attempt)
-      streams.set(id, new ControlledStream())
+      streams.set(id, new ControlledStream(record))
       return attempt
     },
     async retryDrillAttempt(attemptId) {
@@ -164,12 +176,30 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
       if (current === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
       const next: DrillAttempt = { ...current, status: 'submitting', failureReason: undefined }
       attempts.set(attemptId, next)
-      streams.set(attemptId, new ControlledStream())
+      streams.set(attemptId, new ControlledStream(record))
       return next
     },
     async releaseAttemptHandle(attemptId) {
       released.push(attemptId)
       return false
+    },
+    async getAttemptDetail(attemptId) {
+      const attempt = attempts.get(attemptId)
+      if (attempt === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
+      return { attempt, followUps: [] }
+    },
+    async *sendFollowUp(attemptId, text) {
+      questions.push({ attemptId, text })
+      for (const frame of answers.get(attemptId) ?? []) yield frame
+    },
+    async updateAttemptNote(attemptId, note) {
+      const current = attempts.get(attemptId)
+      if (current === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
+      const next = { ...current }
+      if (note.trim() === '') delete next.userNote
+      else next.userNote = note
+      attempts.set(attemptId, next)
+      return next
     },
     followAttemptStream(attemptId, signal) {
       signals.set(attemptId, signal)
@@ -184,7 +214,11 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
     submitted,
     retried,
     released,
+    questions,
     signals,
+    answer(attemptId: string, frames: FollowUpStreamEvent[]) {
+      answers.set(attemptId, frames)
+    },
     stream(attemptId: string) {
       const stream = streams.get(attemptId)
       if (stream === undefined) throw new Error(`attempt "${attemptId}" has no stream`)
@@ -214,7 +248,12 @@ describe('Scenario Drill attempt review', () => {
   async function mount(): Promise<ScriptedApi> {
     workspace = await createWorkspace()
     const scripted = scriptedApi(workspace.root, workspace.decksRoot)
-    render(<ScenarioDrillView api={scripted.api} sessionId="outer-session" t={enT} />)
+    const view = render(<ScenarioDrillView api={scripted.api} sessionId="outer-session" t={enT} />)
+    scripted.rerender = (props) => {
+      view.rerender(
+        <ScenarioDrillView api={scripted.api} sessionId="outer-session" t={enT} {...props} />,
+      )
+    }
     await screen.findByRole('heading', {
       level: 2,
       name: 'Opening summary on bus fleet turnaround bottlenecks',
@@ -427,6 +466,122 @@ describe('Scenario Drill attempt review', () => {
     expect(panel).toHaveAttribute('data-status', 'completed')
     expect(within(panel).getByTestId('gd-review')).toHaveTextContent('The trade-off is real')
     await waitFor(() => { expect(scripted.released).toContain('attempt-1') })
+  })
+
+  it('enters follow-up ready after the review and answers a typed follow-up', async () => {
+    const scripted = await mount()
+    submitTurn()
+    await screen.findByTestId('gd-review-panel')
+
+    await act(async () => {
+      scripted.stream('attempt-1').push({ type: 'markdown', markdown: REVIEW })
+      scripted.stream('attempt-1').push({
+        type: 'attempt',
+        attempt: {
+          ...attemptOf(scripted.submitted[0] as SubmitDrillAttempt, 'attempt-1'),
+          status: 'completed',
+          evaluation: { overallSummary: 'Done.', dimensions: [], rawMarkdown: REVIEW },
+        },
+      })
+      scripted.stream('attempt-1').close()
+      await Promise.resolve()
+    })
+    await waitFor(() => { expect(drill()).toHaveAttribute('data-phase', 'follow_up_ready') })
+
+    const panel = await screen.findByTestId('gd-follow-up')
+    expect(panel).toHaveAttribute('data-phase', 'follow_up_ready')
+    expect(screen.getByText('No follow-up questions yet.')).toBeInTheDocument()
+    // The dock promotes Space as the next-card shortcut in this phase.
+    expect(screen.getByTestId('gd-next')).toHaveTextContent('Space')
+    // The official review stays on screen next to the follow-up controls.
+    expect(screen.getByTestId('gd-review')).toHaveTextContent('The response is 3/6')
+
+    // A long press opens the draft for typing when the drill runs on keyboard.
+    fireEvent.keyDown(drill(), { key: ' ' })
+    await new Promise(resolve => { setTimeout(resolve, 400) })
+    fireEvent.keyUp(drill(), { key: ' ' })
+    await act(async () => { await Promise.resolve() })
+    await waitFor(() => { expect(panel).toHaveAttribute('data-phase', 'follow_up_draft') })
+
+    const draft = screen.getByTestId('gd-follow-up-draft')
+    fireEvent.click(draft)
+    fireEvent.change(draft, { target: { value: 'Which metric anchors the comparison?' } })
+    fireEvent.keyDown(draft, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(scripted.questions).toEqual([{
+        attemptId: 'attempt-1',
+        text: 'Which metric anchors the comparison?',
+      }])
+    })
+    await waitFor(() => { expect(panel).toHaveAttribute('data-phase', 'follow_up_ready') })
+    expect(screen.getByTestId('gd-follow-up-history'))
+      .toHaveTextContent('Which metric anchors the comparison?')
+    expect(screen.getByTestId('gd-review')).toHaveTextContent('The response is 3/6')
+  })
+
+  it('short-presses Space in follow-up ready to advance to the next scenario', async () => {
+    const scripted = await mount()
+    submitTurn()
+    await screen.findByTestId('gd-review-panel')
+    await act(async () => {
+      scripted.stream('attempt-1').push({
+        type: 'attempt',
+        attempt: {
+          ...attemptOf(scripted.submitted[0] as SubmitDrillAttempt, 'attempt-1'),
+          status: 'completed',
+          evaluation: { overallSummary: 'Done.', dimensions: [], rawMarkdown: REVIEW },
+        },
+      })
+      scripted.stream('attempt-1').close()
+      await Promise.resolve()
+    })
+    await waitFor(() => { expect(drill()).toHaveAttribute('data-phase', 'follow_up_ready') })
+    // The live follow-up surface holds the resumed handle; walking away must
+    // release it, on top of the release the finished review already made.
+    const releases = scripted.released.length
+
+    fireEvent.keyDown(drill(), { key: ' ' })
+    await act(async () => { await Promise.resolve() })
+    fireEvent.keyUp(drill(), { key: ' ' })
+
+    expect(await screen.findByRole('heading', {
+      level: 2,
+      name: 'Challenging an overstated fast-charging efficiency claim',
+    })).toBeInTheDocument()
+    expect(scripted.questions).toEqual([])
+    await waitFor(() => { expect(scripted.released.length).toBeGreaterThan(releases) })
+  })
+
+  it('re-drills from playback as a clean comprehending cycle, not the finished review', async () => {
+    const scripted = await mount()
+    submitTurn()
+    await screen.findByTestId('gd-review-panel')
+    await act(async () => {
+      scripted.stream('attempt-1').push({
+        type: 'attempt',
+        attempt: {
+          ...attemptOf(scripted.submitted[0] as SubmitDrillAttempt, 'attempt-1'),
+          status: 'completed',
+          evaluation: { overallSummary: 'Done.', dimensions: [], rawMarkdown: REVIEW },
+        },
+      })
+      scripted.stream('attempt-1').close()
+      await Promise.resolve()
+    })
+    await waitFor(() => { expect(drill()).toHaveAttribute('data-phase', 'follow_up_ready') })
+
+    // Open the same attempt from history, then re-drill the scenario.
+    scripted.rerender?.({ openAttemptId: 'attempt-1' })
+    const playback = await screen.findByTestId('gd-playback')
+    expect(playback).toHaveAttribute('data-status', 'completed')
+    fireEvent.click(await screen.findByTestId('gd-redrill'))
+
+    expect(await screen.findByTestId('gd-drill')).toHaveAttribute('data-phase', 'comprehending')
+    // The finished attempt stays in storage but must not haunt the fresh cycle.
+    expect(screen.queryByTestId('gd-review-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('gd-follow-up')).not.toBeInTheDocument()
+    expect(screen.getByTestId('gd-primary')).toHaveTextContent('Reading done')
   })
 
   it('resumes a dropped stream on retry instead of stranding the panel', async () => {

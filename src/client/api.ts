@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AttemptStreamEvent } from '../attempt/model'
+import type { AttemptStreamEvent, FollowUpStreamEvent } from '../attempt/model'
 import type { GdPracticeNamespace } from '../remote'
 
 /** Drop the wire envelope while keeping each Remote method's argument list. */
@@ -10,14 +10,18 @@ type Unwrapped<Method> = Method extends (...args: infer Args) => Promise<RemoteR
   ? (...args: Args) => Promise<Value>
   : never
 
+/** Stream methods that the port flattens into plain async iterables. */
+type StreamKey = 'followAttemptStream' | 'sendFollowUp'
+
 /** Methods that resolve once through the wire envelope. */
 type UnaryApi = {
-  [Key in Exclude<keyof GdPracticeNamespace, 'followAttemptStream'>]: Unwrapped<GdPracticeNamespace[Key]>
+  [Key in Exclude<keyof GdPracticeNamespace, StreamKey>]: Unwrapped<GdPracticeNamespace[Key]>
 }
 
-/** The view's data port: deck browsing, attempt lifecycle, and its live stream. */
+/** The view's data port: deck browsing, attempt lifecycle, and its live streams. */
 export type GdPracticeApi = UnaryApi & {
   followAttemptStream(attemptId: string, signal?: AbortSignal): AsyncIterable<AttemptStreamEvent>
+  sendFollowUp(attemptId: string, text: string, signal?: AbortSignal): AsyncIterable<FollowUpStreamEvent>
 }
 
 export function createRemoteApi(ctx: Context, ensureMounted: () => Promise<unknown>): GdPracticeApi {
@@ -39,6 +43,19 @@ export function createRemoteApi(ctx: Context, ensureMounted: () => Promise<unkno
       handle.dispose()
     }
   }
+  const sendFollowUp = async function* (
+    attemptId: string,
+    text: string,
+    signal?: AbortSignal,
+  ): AsyncIterable<FollowUpStreamEvent> {
+    await ensureMounted()
+    const handle = ctx.remote.gdPractice.sendFollowUp(attemptId, text, signal)
+    try {
+      for await (const item of handle) yield item
+    } finally {
+      handle.dispose()
+    }
+  }
   return {
     listDecks: signal => unwrap(() => ctx.remote.gdPractice.listDecks(signal)),
     reloadDecks: signal => unwrap(() => ctx.remote.gdPractice.reloadDecks(signal)),
@@ -49,6 +66,10 @@ export function createRemoteApi(ctx: Context, ensureMounted: () => Promise<unkno
     retryDrillAttempt: (attemptId, signal) => unwrap(() => ctx.remote.gdPractice.retryDrillAttempt(attemptId, signal)),
     releaseAttemptHandle: (attemptId, signal) =>
       unwrap(() => ctx.remote.gdPractice.releaseAttemptHandle(attemptId, signal)),
+    getAttemptDetail: (attemptId, signal) => unwrap(() => ctx.remote.gdPractice.getAttemptDetail(attemptId, signal)),
+    updateAttemptNote: (attemptId, note, signal) =>
+      unwrap(() => ctx.remote.gdPractice.updateAttemptNote(attemptId, note, signal)),
     followAttemptStream,
+    sendFollowUp,
   }
 }

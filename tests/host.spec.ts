@@ -247,15 +247,18 @@ describe('Host deck browsing seam', () => {
     expect(decorated).toEqual(descriptors)
     expect(descriptors).toEqual([
       'gdPractice/followAttemptStream',
+      'gdPractice/getAttemptDetail',
       'gdPractice/getDeckOverview',
       'gdPractice/getScenarioDetail',
       'gdPractice/listDecks',
       'gdPractice/releaseAttemptHandle',
       'gdPractice/reloadDecks',
       'gdPractice/retryDrillAttempt',
+      'gdPractice/sendFollowUp',
       'gdPractice/submitDrillAttempt',
+      'gdPractice/updateAttemptNote',
     ])
-    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(8)
+    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(11)
     expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followAttemptStream'))
       .toMatchObject({ mode: 'stream' })
     expect(ctx.typert.local.get('gdPractice/listDecks')).toBeDefined()

@@ -214,6 +214,9 @@ describe('Scenario Drill browse view', () => {
       submitDrillAttempt: () => Promise.reject(new Error('unused')),
       retryDrillAttempt: () => Promise.reject(new Error('unused')),
       releaseAttemptHandle: () => Promise.resolve(false),
+      getAttemptDetail: () => Promise.reject(new Error('unused')),
+      sendFollowUp: async function* () {},
+      updateAttemptNote: () => Promise.reject(new Error('unused')),
       followAttemptStream: async function* () {},
     }
     render(<ScenarioDrillView sessionId="test-session" api={failing} t={enT} />)

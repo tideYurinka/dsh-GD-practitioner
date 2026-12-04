@@ -16,11 +16,15 @@ import type {
 } from '@deepseek-ai/dsh-typert-protocol'
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info'
 import {
+  AttemptDetailSchema,
   AttemptStreamEventSchema,
   DrillAttemptSchema,
+  FollowUpStreamEventSchema,
   SubmitDrillAttemptSchema,
+  type AttemptDetail,
   type AttemptStreamEvent,
   type DrillAttempt,
+  type FollowUpStreamEvent,
   type SubmitDrillAttempt,
 } from './attempt/model'
 import {
@@ -46,6 +50,13 @@ export interface GdPracticeNamespace {
   submitDrillAttempt(input: SubmitDrillAttempt, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
   retryDrillAttempt(attemptId: string, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
   releaseAttemptHandle(attemptId: string, signal?: AbortSignal): Promise<RemoteResult<boolean>>
+  getAttemptDetail(attemptId: string, signal?: AbortSignal): Promise<RemoteResult<AttemptDetail>>
+  sendFollowUp(
+    attemptId: string,
+    text: string,
+    signal?: AbortSignal,
+  ): RemoteStreamHandle<FollowUpStreamEvent, never>
+  updateAttemptNote(attemptId: string, note: string, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
   followAttemptStream(attemptId: string, signal?: AbortSignal): RemoteStreamHandle<AttemptStreamEvent, never>
 }
 
@@ -58,6 +69,10 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'gd-practice/scenario-not-found': { readonly deckId: string; readonly scenarioId: string }
     'gd-practice/attempt-not-found': { readonly attemptId: string }
     'gd-practice/attempt-not-retryable': { readonly attemptId: string; readonly status: string }
+    'gd-practice/attempt-busy': { readonly attemptId: string }
+    'gd-practice/follow-up-empty': { readonly attemptId: string }
+    'gd-practice/note-too-long': { readonly attemptId: string; readonly maxChars: number }
+    'gd-practice/note-forbidden': { readonly attemptId: string; readonly coachAttemptId: string }
   }
 }
 
@@ -141,6 +156,31 @@ const methods: TypertRemoteSpec['methods'] = {
     'Dispose the live Coach Agent handle of one attempt without aborting its evaluation.',
     [identifierParameter('attemptId', 'stable attempt id')],
     strictCodec(z.boolean(), `${GD_PRACTICE_PACKAGE}#releaseAttemptHandle:result`, 'whether an idle handle was disposed'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/getAttemptDetail`]: unaryMethod(
+    'Cold-read one Drill Attempt with its stored evaluation and Session follow-up history.',
+    [identifierParameter('attemptId', 'stable attempt id')],
+    strictCodec(AttemptDetailSchema, `${GD_PRACTICE_PACKAGE}#getAttemptDetail:result`, 'the attempt and its follow-up history'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/sendFollowUp`]: streamMethod(
+    'Ask a follow-up question in one attempt, resuming its Coach Session on demand.',
+    [
+      identifierParameter('attemptId', 'stable attempt id'),
+      jsonParameter('text', z.string().min(1), 'the follow-up question'),
+    ],
+    strictCodec(
+      FollowUpStreamEventSchema,
+      `${GD_PRACTICE_PACKAGE}#sendFollowUp:result`,
+      'one follow-up answer frame',
+    ),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/updateAttemptNote`]: unaryMethod(
+    'Persist the personal review note of one Drill Attempt.',
+    [
+      identifierParameter('attemptId', 'stable attempt id'),
+      jsonParameter('note', z.string(), 'note body; an empty string clears it'),
+    ],
+    strictCodec(DrillAttemptSchema, `${GD_PRACTICE_PACKAGE}#updateAttemptNote:result`, 'the updated attempt'),
   ),
   [`${GD_PRACTICE_NAMESPACE}/followAttemptStream`]: streamMethod(
     'Follow one attempt: live review Markdown and terminal snapshots.',

@@ -31,6 +31,19 @@ export class AttemptStore {
     return this.table.entries()
   }
 
+  /**
+   * The attempt whose Coach Session this id belongs to.
+   *
+   * @param sessionId - a native Session id.
+   * @returns the owning attempt id, or undefined for an outer host Session.
+   */
+  ownedBy(sessionId: string): string | undefined {
+    for (const [id, attempt] of this.table.entries()) {
+      if (attempt.sessionId === sessionId) return id
+    }
+    return undefined
+  }
+
   put(attempt: DrillAttempt): Promise<void> {
     return this.table.put(attempt.id, attempt)
   }

@@ -18,6 +18,7 @@ import type { GdPracticeApi } from './api'
 import { useAttemptReview } from './attempt-review'
 import type { AudioCapturePort } from './audio'
 import type { DrillSubmission } from './drill'
+import { DrillPlayback } from './DrillPlayback'
 import { DrillWorkspace } from './DrillWorkspace'
 import { NS } from './locale'
 import { messageOf } from './message'
@@ -44,6 +45,10 @@ export type ScenarioDrillViewProps = PropsLocale<typeof NS> & {
   sessionId: string
   /** Consumer for a finished drill response; the view itself never persists attempts. */
   onSubmitAttempt?: (submission: DrillSubmission) => void
+  /** Historical attempt the right pane should cold-read; the scenario tree drives it. */
+  openAttemptId?: string
+  /** Called when the pane opens or closes playback, so the tree can stay in sync. */
+  onOpenAttempt?: (attemptId: string | undefined) => void
 }
 
 interface StageGroup {
@@ -59,7 +64,10 @@ export function ScenarioDrillView({
   sessionId,
   t,
   onSubmitAttempt,
+  openAttemptId,
+  onOpenAttempt,
 }: ScenarioDrillViewProps): ReactNode {
+  const [playbackAttemptId, setPlaybackAttemptId] = useState<string | undefined>(openAttemptId)
   const [deckList, setDeckList] = useState<DeckList | undefined>()
   const [selectedDeckId, setSelectedDeckId] = useState<string | undefined>()
   const [overview, setOverview] = useState<DeckOverview | undefined>()
@@ -76,6 +84,14 @@ export function ScenarioDrillView({
   const [warningsOpen, setWarningsOpen] = useState(false)
   const [wpm, setWpm] = useState<RevealWpm>(() => readRevealWpm())
   const voice = useVoiceInput({ speech, audio, preferredProviderId: preferredSpeechProviderId, t })
+
+  // Playback is controllable from outside (the scenario tree) and closable from
+  // inside; either side may drive it without fighting over the same state.
+  useEffect(() => { setPlaybackAttemptId(openAttemptId) }, [openAttemptId])
+  const openPlayback = useCallback((attemptId: string | undefined): void => {
+    setPlaybackAttemptId(attemptId)
+    onOpenAttempt?.(attemptId)
+  }, [onOpenAttempt])
 
   // Attempt state lives above the drill workspace: switching cards unmounts
   // the workspace but must not interrupt an in-flight Coach evaluation.
@@ -197,9 +213,22 @@ export function ScenarioDrillView({
     : attemptReview.viewFor(selectedDeckId, detail.scenario.id)
 
   const selectNeighbor = (direction: -1 | 1): void => {
+    if (playbackAttemptId !== undefined) {
+      setPlaybackAttemptId(undefined)
+      onOpenAttempt?.(undefined)
+    }
     if (activeIndex < 0) return
     const target = scenarioIds[activeIndex + direction]
     if (target !== undefined) selectScenario(target)
+  }
+
+  /** Leave history and restart the same scenario as a brand-new drill cycle. */
+  const reDrill = (deckId: string, scenarioId: string): void => {
+    attemptReview.discard(deckId, scenarioId)
+    setSelectedDeckId(deckId)
+    setSelectedScenarioId(scenarioId)
+    setPlaybackAttemptId(undefined)
+    onOpenAttempt?.(undefined)
   }
 
   const changeWpm = (value: string): void => {
@@ -370,10 +399,25 @@ export function ScenarioDrillView({
           {detailError !== undefined
             ? <p className={styles.errorBox} role="alert">{detailError}</p>
             : null}
-          {detail !== undefined && selectedDeckId !== undefined
+          {playbackAttemptId !== undefined
+            ? (
+              <DrillPlayback
+                key={playbackAttemptId}
+                api={api}
+                attemptId={playbackAttemptId}
+                voice={voice.active}
+                onClose={() => { openPlayback(undefined) }}
+                onNavigate={selectNeighbor}
+                onReDrill={reDrill}
+                t={t}
+              />
+            )
+            : null}
+          {playbackAttemptId === undefined && detail !== undefined && selectedDeckId !== undefined
             ? (
               <DrillWorkspace
                 key={`${selectedDeckId}:${detail.scenario.id}`}
+                api={api}
                 deckId={selectedDeckId}
                 detail={detail}
                 cardLanguage={cardLanguage}

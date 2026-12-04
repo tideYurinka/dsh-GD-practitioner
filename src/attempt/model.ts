@@ -88,6 +88,37 @@ export const AttemptStreamEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('markdown'), markdown: z.string() }),
 ])
 
+/** Longest personal review note an attempt accepts, in characters. */
+export const MAX_ATTEMPT_NOTE_CHARS = 4000
+
+/** One follow-up exchange cold-read from the attempt's native Session log. */
+export const FollowUpMessageSchema = z.strictObject({
+  role: z.enum(['user', 'assistant']),
+  text: z.string(),
+})
+
+/**
+ * Cold playback payload: the durable record plus the Session-only follow-up
+ * history, which is never duplicated into `DrillAttempt`.
+ */
+export const AttemptDetailSchema = z.strictObject({
+  attempt: DrillAttemptSchema,
+  followUps: z.array(FollowUpMessageSchema),
+})
+
+/** One follow-up question the student asks about a finished attempt. */
+export const SendFollowUpSchema = z.strictObject({
+  attemptId: z.string().min(1),
+  text: z.string().min(1),
+})
+
+/** One frame of a live follow-up turn. */
+export const FollowUpStreamEventSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('delta'), text: z.string() }),
+  z.strictObject({ type: z.literal('attempt'), attempt: DrillAttemptSchema }),
+  z.strictObject({ type: z.literal('failure'), message: z.string() }),
+])
+
 export type AttemptStatus = z.infer<typeof AttemptStatusSchema>
 export type AttemptDimension = z.infer<typeof AttemptDimensionSchema>
 export type AttemptEvaluation = z.infer<typeof AttemptEvaluationSchema>
@@ -95,3 +126,7 @@ export type ScenarioSnapshot = z.infer<typeof ScenarioSnapshotSchema>
 export type DrillAttempt = z.infer<typeof DrillAttemptSchema>
 export type SubmitDrillAttempt = z.infer<typeof SubmitDrillAttemptSchema>
 export type AttemptStreamEvent = z.infer<typeof AttemptStreamEventSchema>
+export type FollowUpMessage = z.infer<typeof FollowUpMessageSchema>
+export type AttemptDetail = z.infer<typeof AttemptDetailSchema>
+export type SendFollowUp = z.infer<typeof SendFollowUpSchema>
+export type FollowUpStreamEvent = z.infer<typeof FollowUpStreamEventSchema>

@@ -12,23 +12,35 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import { createUserMessage, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Config } from '../config'
 import {
   ATTEMPT_FAILURE_REASONS,
+  MAX_ATTEMPT_NOTE_CHARS,
+  type AttemptDetail,
   type AttemptStatus,
   type AttemptStreamEvent,
   type DrillAttempt,
+  type FollowUpMessage,
+  type FollowUpStreamEvent,
   type SubmitDrillAttempt,
 } from '../attempt/model'
 import { loadDecks, type DeckCatalog, type DeckSource, type LoadedDeck, type LoadedScenario } from '../deck/loader'
 import { toDeckList, toDeckOverview, toScenarioDetail } from '../deck/project'
 import type { DeckList, DeckOverview, ScenarioDetail } from '../deck/view'
 import { AttemptStore, GD_PRACTICE_DOMAIN } from './attempt-store'
-import { coachSystemPrompt, COACH_SECTION_NAME, COACH_SECTION_ORDER, COACH_TOOL_ALLOW, turn1Prompt } from './coach-prompt'
+import {
+  coachSystemPrompt,
+  COACH_SECTION_NAME,
+  COACH_SECTION_ORDER,
+  COACH_TOOL_ALLOW,
+  followUpSystemPrompt,
+  turn1Prompt,
+} from './coach-prompt'
 import { evaluationFromCoachMarkdown, visibleCoachMarkdown } from './coach-output'
+import { followUpMessages, type SessionLogEvent } from './follow-up-history'
 
 /** Failure label used when the Coach Agent turn fails or never completes. */
 export const COACH_ERROR = ATTEMPT_FAILURE_REASONS.coachError
@@ -48,8 +60,28 @@ interface AttemptRun {
   readonly listeners: Set<(event: AttemptStreamEvent) => void>
   readonly terminal: Promise<void>
   finish: () => void
+  /** Resolves once the live handle of this run is gone, so a resume cannot race it. */
+  readonly disposed: Promise<void>
+  finishDispose: () => void
   handle: AgentHandle | undefined
   finishedAt: number | undefined
+}
+
+/** A resumed Coach Session kept warm between follow-up turns. */
+interface FollowUpRun {
+  handle: AgentHandle | undefined
+  busy: boolean
+  disposeWhenIdle: boolean
+  /** Pushes one frame to the caller currently iterating `sendFollowUp`. */
+  deliver: ((event: FollowUpStreamEvent) => void) | undefined
+}
+
+/** Read-only view of the native Session log playback needs; absent in bare Hosts. */
+interface SessionLogReader {
+  open(id: string, access: 'read'): Promise<{
+    read(offset?: number, length?: number): Promise<{ events: readonly SessionLogEvent[] }>
+    close(): Promise<void>
+  }>
 }
 
 export class GdPracticeService extends TypertRemoteService {
@@ -57,6 +89,9 @@ export class GdPracticeService extends TypertRemoteService {
   private readonly domain: Promise<Domain<typeof GD_PRACTICE_DOMAIN>>
   private readonly attempts: Promise<AttemptStore>
   private readonly runs = new Map<string, AttemptRun>()
+  private readonly followUps = new Map<string, FollowUpRun>()
+  /** One in-flight resume per attempt, so two quick questions cannot wake it twice. */
+  private readonly followUpOpens = new Map<string, Promise<FollowUpRun>>()
   private cwd: Promise<string> | undefined
 
   /** Resolves when the attempt table is open and startup recovery finished. */
@@ -198,7 +233,8 @@ export class GdPracticeService extends TypertRemoteService {
   /**
    * Stop following one attempt. While its Coach Agent turn is still running the
    * evaluation is left untouched and the live handle is disposed as soon as
-   * `turn/end` persists the result; an idle handle is disposed immediately.
+   * `turn/end` persists the result; an idle handle — including a resumed
+   * follow-up Session — is disposed immediately.
    *
    * @param attemptId - attempt whose live handle should be released.
    * @param signal - call cancellation.
@@ -209,10 +245,288 @@ export class GdPracticeService extends TypertRemoteService {
     signal.throwIfAborted()
     await this.attempts
     const run = this.runs.get(attemptId)
-    if (run === undefined) return false
-    if (run.status === 'submitting') return false
-    await this.disposeRun(run)
+    if (run !== undefined) {
+      if (run.status === 'submitting') return false
+      await this.disposeRun(run)
+    }
+    const followUp = this.followUps.get(attemptId)
+    if (followUp === undefined) return run !== undefined
+    if (followUp.busy) {
+      // The answer is mid-flight; drop the handle once the turn ends rather
+      // than aborting an answer the student already asked for.
+      followUp.disposeWhenIdle = true
+      return false
+    }
+    this.followUps.delete(attemptId)
+    await this.disposeFollowUpRun(followUp)
     return true
+  }
+
+  /**
+   * Cold-read one attempt plus the follow-up exchanges kept in its native
+   * Session log. No Agent is resumed: the stored evaluation snapshot and the
+   * persisted transcript are enough to replay the attempt.
+   *
+   * @param attemptId - attempt to replay.
+   * @param signal - call cancellation.
+   * @returns the durable record and its Session follow-up history.
+   */
+  @Remote
+  async getAttemptDetail(attemptId: string, signal: AbortSignal): Promise<AttemptDetail> {
+    signal.throwIfAborted()
+    const store = await this.attempts
+    const attempt = store.get(attemptId)
+    if (attempt === undefined) throw attemptNotFound(attemptId)
+    const followUps = await this.readFollowUps(attempt.sessionId)
+    signal.throwIfAborted()
+    return { attempt, followUps }
+  }
+
+  /**
+   * Ask one follow-up question about a finished attempt. The attempt's Coach
+   * Session is resumed lazily on the first question, the answer streams as
+   * short ready-to-speak chunks, and the locked Turn 1 evaluation is never
+   * rewritten — including when the model appends stray JSON.
+   *
+   * @param attemptId - attempt the question belongs to.
+   * @param text - the student's question, in either language.
+   * @param signal - cancellation of this subscription; the turn keeps running.
+   * @yields answer deltas followed by the updated attempt or a failure frame.
+   */
+  @Remote({ mode: 'stream' })
+  async *sendFollowUp(
+    attemptId: string,
+    text: string,
+    signal: AbortSignal,
+  ): AsyncIterable<FollowUpStreamEvent> {
+    const store = await this.attempts
+    signal.throwIfAborted()
+    const attempt = store.get(attemptId)
+    if (attempt === undefined) throw attemptNotFound(attemptId)
+    const question = text.trim()
+    if (question === '') {
+      throw new RemoteError('gd-practice/follow-up-empty', 'a follow-up question cannot be empty', { attemptId })
+    }
+    if (attempt.status === 'submitting') throw attemptBusy(attemptId)
+    const existing = this.followUps.get(attemptId)
+    if (existing?.busy === true) throw attemptBusy(attemptId)
+
+    const run = existing ?? await this.openFollowUpOnce(attempt)
+    if (run.busy) throw attemptBusy(attemptId)
+    run.busy = true
+    run.disposeWhenIdle = false
+
+    const queue: FollowUpStreamEvent[] = []
+    let wake: (() => void) | undefined
+    let closed = false
+    const deliver = (event: FollowUpStreamEvent): void => {
+      queue.push(event)
+      wake?.()
+      wake = undefined
+    }
+    const abort = (): void => {
+      closed = true
+      wake?.()
+      wake = undefined
+    }
+    run.deliver = deliver
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const agent = run.handle?.agent
+      if (agent === undefined) throw new Error('the resumed Coach handle is gone')
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: question }], source: { kind: 'user' } }))
+      while (true) {
+        while (queue.length > 0) {
+          const next = queue.shift()
+          if (next !== undefined) yield next
+        }
+        if (closed || !run.busy) break
+        await new Promise<void>((resolve) => {
+          wake = resolve
+          // Abort or completion may have landed between the check and here.
+          if (closed || !run.busy) resolve()
+        })
+      }
+    } finally {
+      signal.removeEventListener('abort', abort)
+      if (run.deliver === deliver) run.deliver = undefined
+      // Walking away never aborts the answer: the Host lets the turn finish,
+      // persists the history, and only then lets go of the handle.
+      if (closed) {
+        run.disposeWhenIdle = true
+        await this.retireFollowUpRun(attemptId, run)
+      }
+    }
+  }
+
+  /**
+   * Persist the student's personal review note on one attempt. The note lives
+   * purely in the storage domain, never in the deck YAML, and a Coach Agent may
+   * annotate only the attempt it is coaching.
+   *
+   * @param attemptId - attempt to annotate.
+   * @param note - note body; an empty note clears it.
+   * @param signal - call cancellation.
+   * @returns the updated attempt.
+   */
+  @Remote
+  async updateAttemptNote(attemptId: string, note: string, signal: AbortSignal): Promise<DrillAttempt> {
+    signal.throwIfAborted()
+    const store = await this.attempts
+    const attempt = store.get(attemptId)
+    if (attempt === undefined) throw attemptNotFound(attemptId)
+    if (note.length > MAX_ATTEMPT_NOTE_CHARS) {
+      throw new RemoteError(
+        'gd-practice/note-too-long',
+        `a review note is limited to ${MAX_ATTEMPT_NOTE_CHARS} characters`,
+        { attemptId, maxChars: MAX_ATTEMPT_NOTE_CHARS },
+      )
+    }
+    this.requireNotePermission(store, attemptId)
+    return store.update(attemptId, (current) => {
+      const next: DrillAttempt = { ...current }
+      if (note.trim() === '') delete next.userNote
+      else next.userNote = note
+      return next
+    })
+  }
+
+  /**
+   * Refuse a note write from a Coach Agent that belongs to a different attempt.
+   * An outer host Agent annotates freely, and a browser caller has no initiator.
+   */
+  private requireNotePermission(store: AttemptStore, attemptId: string): void {
+    const caller = this.ctx.agents.currentInitiator()
+    if (caller === undefined) return
+    const coached = store.ownedBy(caller.session.id)
+    if (coached === undefined || coached === attemptId) return
+    throw new RemoteError(
+      'gd-practice/note-forbidden',
+      'a Coach Agent may only annotate the attempt it is coaching',
+      { attemptId, coachAttemptId: coached },
+    )
+  }
+
+  /** Read a stored Session's follow-up history; a missing log is simply empty. */
+  private async readFollowUps(sessionId: string): Promise<FollowUpMessage[]> {
+    // The native Session log is owned by another plugin, so a bare Host may not
+    // expose the service at all; playback must still work from the record.
+    const persistence = this.ctx.get('sessionPersistence') as SessionLogReader | undefined
+    if (persistence === undefined) return []
+    try {
+      const handle = await persistence.open(sessionId, 'read')
+      try {
+        const { events } = await handle.read()
+        return followUpMessages(events)
+      } finally {
+        await handle.close().catch(() => {})
+      }
+    } catch (error: unknown) {
+      // The durable record is the source of truth for playback; historical
+      // attempts must stay readable even after their Session log is pruned.
+      this.ctx.logger.warn(`gd-practitioner: reading a Session log failed: ${String(error)}`)
+      return []
+    }
+  }
+
+  /** Share one resume between concurrent first questions on the same attempt. */
+  private openFollowUpOnce(attempt: DrillAttempt): Promise<FollowUpRun> {
+    const pending = this.followUpOpens.get(attempt.id)
+    if (pending !== undefined) return pending
+    const opening = this.openFollowUp(attempt).finally(() => { this.followUpOpens.delete(attempt.id) })
+    this.followUpOpens.set(attempt.id, opening)
+    return opening
+  }
+
+  /** Wake the attempt's Coach Session on the first follow-up, never earlier. */
+  private async openFollowUp(attempt: DrillAttempt): Promise<FollowUpRun> {
+    const run = this.runs.get(attempt.id)
+    if (run !== undefined) {
+      // A live Turn 1 handle owns the same Session id; resume must wait for it.
+      await run.terminal
+      await run.disposed
+    }
+    const followUp: FollowUpRun = {
+      handle: undefined,
+      busy: false,
+      disposeWhenIdle: false,
+      deliver: undefined,
+    }
+    const handle = await this.ctx.agents.resume({
+      resumeSessionId: attempt.sessionId as SessionId,
+      agentOptions: this.coachAgentOptions(attempt.parentSessionId),
+      setup: (agentCtx: Context, agent: Agent) => { this.composeFollowUp(agentCtx, agent, attempt, followUp) },
+    })
+    followUp.handle = handle
+    this.followUps.set(attempt.id, followUp)
+    return followUp
+  }
+
+  private composeFollowUp(
+    agentCtx: Context,
+    agent: Agent,
+    attempt: DrillAttempt,
+    followUp: FollowUpRun,
+  ): void {
+    this.composeCoachWorld(agentCtx, agent, {
+      systemPrompt: followUpSystemPrompt(this.config),
+      onText: (text) => { followUp.deliver?.({ type: 'delta', text }) },
+      onTurnEnd: (kind) => { void this.finishFollowUp(attempt.id, followUp, kind) },
+      onError: () => { void this.finishFollowUp(attempt.id, followUp, 'error') },
+    })
+  }
+
+  /**
+   * Close one follow-up turn: persist the counter and activity timestamp, then
+   * hand the caller its terminal frame. The stored Turn 1 evaluation is left
+   * byte-for-byte untouched, so trailing model JSON cannot rescore the attempt.
+   */
+  private async finishFollowUp(
+    attemptId: string,
+    followUp: FollowUpRun,
+    reason: TurnEndReason['kind'],
+  ): Promise<void> {
+    if (!followUp.busy) return
+    const kind = reason === 'completed' || reason === 'max-tokens' ? 'completed' : 'failed'
+    const now = new Date().toISOString()
+    const store = await this.attempts
+    let updated: DrillAttempt | undefined
+    try {
+      updated = await store.update(attemptId, (current) => kind === 'completed'
+        ? { ...current, followUpCount: current.followUpCount + 1, lastActiveAt: now }
+        : { ...current, lastActiveAt: now })
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`gd-practitioner: persisting a follow-up turn failed: ${String(error)}`)
+    }
+    if (kind === 'completed' && updated !== undefined) {
+      followUp.deliver?.({ type: 'attempt', attempt: updated })
+    } else if (kind === 'failed') {
+      followUp.deliver?.({ type: 'failure', message: COACH_ERROR })
+    }
+    followUp.busy = false
+    await this.retireFollowUpRun(attemptId, followUp)
+  }
+
+  /**
+   * An answered follow-up keeps its handle warm so the next question is instant;
+   * leaving the card calls `releaseAttemptHandle`, which marks it for disposal
+   * here so no idle Coach survives the view.
+   */
+  private async retireFollowUpRun(attemptId: string, followUp: FollowUpRun): Promise<void> {
+    if (followUp.busy || !followUp.disposeWhenIdle) return
+    if (this.followUps.get(attemptId) === followUp) this.followUps.delete(attemptId)
+    await this.disposeFollowUpRun(followUp)
+  }
+
+  private async disposeFollowUpRun(followUp: FollowUpRun): Promise<void> {
+    const handle = followUp.handle
+    followUp.handle = undefined
+    if (handle === undefined) return
+    try {
+      await handle.dispose()
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`gd-practitioner: disposing a follow-up Coach failed: ${String(error)}`)
+    }
   }
 
   /**
@@ -271,13 +585,17 @@ export class GdPracticeService extends TypertRemoteService {
 
   private createRun(): AttemptRun {
     let finish = (): void => {}
+    let finishDispose = (): void => {}
     const terminal = new Promise<void>((resolve) => { finish = resolve })
+    const disposed = new Promise<void>((resolve) => { finishDispose = resolve })
     return {
       status: 'submitting',
       markdown: '',
       listeners: new Set(),
       terminal,
       finish,
+      disposed,
+      finishDispose,
       handle: undefined,
       finishedAt: undefined,
     }
@@ -327,11 +645,41 @@ export class GdPracticeService extends TypertRemoteService {
     attempt: DrillAttempt,
     deck: LoadedDeck,
   ): void {
-    // Each registration is owned twice: by the agent scope that produced it and
-    // by the plugin fiber, so unloading the plugin tears down a live Coach even
-    // if its handle outlived the view. The agent-scope disposer drops the
-    // plugin copy again, because otherwise every attempt would leave ~6 dead
-    // effects (and their run/attempt closures) on the plugin fiber forever.
+    this.composeCoachWorld(agentCtx, agent, {
+      systemPrompt: coachSystemPrompt(this.config, deck),
+      onText: (text) => {
+        run.markdown += text
+        this.publish(run, { type: 'markdown', markdown: visibleCoachMarkdown(run.markdown) })
+      },
+      onTurnEnd: (kind) => {
+        if (kind === 'completed' || kind === 'max-tokens') void this.completeRun(run, attempt)
+        else void this.failRun(run, attempt)
+      },
+      onError: () => { void this.failRun(run, attempt) },
+    })
+  }
+
+  /**
+   * Register the world every Coach Agent turn shares: the complete system
+   * prompt, suppressed runtime context, the restricted tool surface, and the
+   * stream/error/turn-end wiring.
+   *
+   * Each registration is owned twice: by the agent scope that produced it and
+   * by the plugin fiber, so unloading the plugin tears down a live Coach even
+   * if its handle outlived the view. The agent-scope disposer drops the plugin
+   * copy again, because otherwise every attempt would leave dead effects (and
+   * their closures) on the plugin fiber forever.
+   */
+  private composeCoachWorld(
+    agentCtx: Context,
+    agent: Agent,
+    world: {
+      systemPrompt: string
+      onText: (text: string) => void
+      onTurnEnd: (kind: TurnEndReason['kind']) => void
+      onError: () => void
+    },
+  ): void {
     const owned: Array<() => void> = []
     const register = (dispose: () => void, label: string): void => {
       owned.push(this.ctx.effect(() => dispose, label))
@@ -342,7 +690,7 @@ export class GdPracticeService extends TypertRemoteService {
     register(agentCtx.systemPrompt.section({
       name: COACH_SECTION_NAME,
       order: COACH_SECTION_ORDER,
-      text: coachSystemPrompt(this.config, deck),
+      text: world.systemPrompt,
       complete: true,
     }), 'gd-practitioner: coach system prompt')
     register(agentCtx.systemPrompt.suppressRuntimeContext(), 'gd-practitioner: coach runtime context')
@@ -350,15 +698,12 @@ export class GdPracticeService extends TypertRemoteService {
     register(agentCtx.on('agent/assistant-stream', ({ agent: subject, frame }) => {
       if (subject !== agent) return
       if (frame.type !== 'chunk' || frame.chunk.type !== 'text-delta') return
-      run.markdown += frame.chunk.text
-      this.publish(run, { type: 'markdown', markdown: visibleCoachMarkdown(run.markdown) })
+      world.onText(frame.chunk.text)
     }), 'gd-practitioner: coach stream')
-    register(agentCtx.on('agent/error', () => { void this.failRun(run, attempt) }), 'gd-practitioner: coach errors')
+    register(agentCtx.on('agent/error', () => { world.onError() }), 'gd-practitioner: coach errors')
     register(agentCtx.on('session/event', (session, event) => {
       if (session !== agent.session || event.type !== 'turn/end') return
-      const kind = event.data.reason.kind
-      if (kind === 'completed' || kind === 'max-tokens') void this.completeRun(run, attempt)
-      else void this.failRun(run, attempt)
+      world.onTurnEnd(event.data.reason.kind)
     }), 'gd-practitioner: coach turn end')
   }
 
@@ -420,11 +765,12 @@ export class GdPracticeService extends TypertRemoteService {
   private async disposeRun(run: AttemptRun): Promise<void> {
     const handle = run.handle
     run.handle = undefined
-    if (handle === undefined) return
     try {
-      await handle.dispose()
+      if (handle !== undefined) await handle.dispose()
     } catch (error: unknown) {
       this.ctx.logger.warn(`gd-practitioner: disposing the Coach Agent failed: ${String(error)}`)
+    } finally {
+      run.finishDispose()
     }
   }
 
@@ -500,4 +846,12 @@ export class GdPracticeService extends TypertRemoteService {
 
 function attemptNotFound(attemptId: string): RemoteError {
   return new RemoteError('gd-practice/attempt-not-found', `attempt "${attemptId}" is not stored`, { attemptId })
+}
+
+function attemptBusy(attemptId: string): RemoteError {
+  return new RemoteError(
+    'gd-practice/attempt-busy',
+    `attempt "${attemptId}" already has a follow-up turn in flight`,
+    { attemptId },
+  )
 }

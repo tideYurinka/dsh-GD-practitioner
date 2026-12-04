@@ -12,6 +12,10 @@ export const DRILL_CONSTANTS = {
   MIN_PTT_SPEAK_MS: 400,
   /** Hard stop for a spoken response. */
   MAX_SPEAKING_MS: 120_000,
+  /** In `follow_up_ready`: below this a Space press walks on, above it records. */
+  FOLLOWUP_LONG_PRESS_MS: 350,
+  /** Hard stop for a spoken follow-up question. */
+  MAX_FOLLOWUP_MS: 60_000,
 } as const
 
 export type DrillPhase =
@@ -23,6 +27,8 @@ export type DrillPhase =
   | 'editing'
   | 'evaluating'
   | 'failed'
+  /** Turn 1 is scored and locked; follow-ups and re-drilling live below this phase. */
+  | 'follow_up_ready'
 
 /** Everything a failed or completed Drill Attempt needs from the drill loop. */
 export interface DrillSubmission {
@@ -91,6 +97,7 @@ export type DrillAction =
   | { type: 'SUBMIT'; speakingTimeMs: number }
   | { type: 'ATTEMPT_FAILED' }
   | { type: 'ATTEMPT_RETRY_STARTED' }
+  | { type: 'ATTEMPT_COMPLETED' }
   | { type: 'TOGGLE_DRAWER' }
   | { type: 'TOGGLE_SCRIPT'; cardId: string }
   | { type: 'TOGGLE_SOURCE'; sourceId: string }
@@ -318,6 +325,9 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
     case 'ATTEMPT_RETRY_STARTED':
       if (state.phase !== 'failed') return state
       return { ...state, phase: 'evaluating' }
+    case 'ATTEMPT_COMPLETED':
+      if (state.phase !== 'evaluating') return state
+      return { ...state, phase: 'follow_up_ready' }
     case 'TOGGLE_DRAWER':
       return { ...state, drawerOpen: !state.drawerOpen }
     case 'TOGGLE_SCRIPT':

@@ -852,3 +852,57 @@
   font: var(--ds-font-family-code);
   word-break: break-word;
 }
+
+.kbdActive {
+  padding: 1px 5px;
+  border: 0.5px solid var(--dsw-alias-brand-primary);
+  border-radius: var(--dsw-radius-xs);
+  color: var(--dsw-alias-brand-primary);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.followUpHistory {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.followUpMessage {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.followUpMessage[data-role='user'] {
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.followUpRecording {
+  margin: 0 0 8px;
+  color: var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xs-13);
+}
+
+.noteBlock {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 0.5px dashed var(--dsw-alias-border-l2);
+}
+
+.noteTitle {
+  margin: 0 0 6px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-s-strong-14);
+}
+
+.noteActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}

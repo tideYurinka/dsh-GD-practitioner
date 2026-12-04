@@ -3,7 +3,13 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
-import type { AttemptStreamEvent, DrillAttempt, SubmitDrillAttempt } from '../../src/attempt/model'
+import type {
+  AttemptDetail,
+  AttemptStreamEvent,
+  DrillAttempt,
+  FollowUpStreamEvent,
+  SubmitDrillAttempt,
+} from '../../src/attempt/model'
 import { createRemoteApi, type GdPracticeApi } from '../../src/client/api'
 import { loadDecks, type DeckCatalog, type DeckSource, type DeckSourceEntry } from '../../src/deck/loader'
 import { toDeckList, toDeckOverview, toScenarioDetail } from '../../src/deck/project'
@@ -85,6 +91,24 @@ export function fileBackedApi(root: string, decksRoot: string): GdPracticeApi {
     },
     async releaseAttemptHandle() {
       return false
+    },
+    async getAttemptDetail(attemptId: string): Promise<AttemptDetail> {
+      const attempt = attempts.get(attemptId)
+      if (attempt === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
+      return { attempt, followUps: [] }
+    },
+    async *sendFollowUp(): AsyncIterable<FollowUpStreamEvent> {
+      // Follow-up streaming is covered by the Host seam and the scripted view.
+      return
+    },
+    async updateAttemptNote(attemptId: string, note: string): Promise<DrillAttempt> {
+      const attempt = attempts.get(attemptId)
+      if (attempt === undefined) throw new Error(`attempt "${attemptId}" is not stored`)
+      const next: DrillAttempt = { ...attempt }
+      if (note.trim() === '') delete next.userNote
+      else next.userNote = note
+      attempts.set(attemptId, next)
+      return next
     },
     async *followAttemptStream(): AsyncIterable<AttemptStreamEvent> {
       // The drill loop tests observe the submission only; streaming is covered
