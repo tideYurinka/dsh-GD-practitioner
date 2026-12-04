@@ -7,20 +7,17 @@ import type {} from '@deepseek-ai/dsh-api-gateway/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { GD_PRACTICE_CONTRIBUTION } from '../remote'
 import { createRemoteApi } from './api'
 import { en, NS, zh } from './locale'
 import { ScenarioDrillView } from './ScenarioDrillView'
 import { installStyles } from './styles'
-import type { ViewKey } from './locale'
 
 /** Services required to mount the view: the slot registry, locale dictionaries, and Remote carrier. */
 export const inject = ['remote', 'slots', 'locale']
 
-type ScenarioDrillSlotProps = {
-  t: Translate<ViewKey>
-}
+type ScenarioDrillSlotProps = PropsLocale<typeof NS>
 
 /**
  * Register the tab and its data port, and withdraw the Remote contribution on unload.

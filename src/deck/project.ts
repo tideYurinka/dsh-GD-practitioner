@@ -22,7 +22,6 @@ function toDeckSummary(deck: LoadedDeck): DeckSummary {
     title: deck.meta.title,
     cardLanguage: deck.meta.cardLanguage,
     scenarioCount: deck.scenarios.length,
-    warningCount: deck.warnings.length,
   }
 }
 

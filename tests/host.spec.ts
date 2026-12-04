@@ -44,7 +44,6 @@ describe('Host deck browsing seam', () => {
       id: 'sample-deck',
       cardLanguage: 'en',
       scenarioCount: 2,
-      warningCount: 0,
     })
 
     const overview = await ctx.gdPractice.getDeckOverview('sample-deck', signal)
@@ -132,7 +131,6 @@ describe('Host deck browsing seam', () => {
 
     const list = await ctx.gdPractice.listDecks(signal)
     expect(list.decks[0]?.scenarioCount).toBe(2)
-    expect(list.decks[0]?.warningCount).toBe(3)
 
     const overview = await ctx.gdPractice.getDeckOverview('sample-deck', signal)
     expect(overview.scenarios.map(scenario => scenario.id)).toEqual([

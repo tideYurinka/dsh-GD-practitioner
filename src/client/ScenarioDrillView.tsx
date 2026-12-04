@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type {
   DeckList,
   DeckLoadWarning,
@@ -15,12 +15,11 @@ import type {
   StageView,
 } from '../deck/view'
 import type { GdPracticeApi } from './api'
-import type { ViewKey } from './locale'
+import { NS } from './locale'
 import styles from './ScenarioDrillView.module.css'
 
-export interface ScenarioDrillViewProps {
+export type ScenarioDrillViewProps = PropsLocale<typeof NS> & {
   api: GdPracticeApi
-  t: Translate<ViewKey>
 }
 
 interface StageGroup {
@@ -300,7 +299,7 @@ export function ScenarioDrillView({ api, t }: ScenarioDrillViewProps): ReactNode
 
 interface ScenarioReadingPaneProps {
   detail: ScenarioDetail
-  t: Translate<ViewKey>
+  t: PropsLocale<typeof NS>['t']
 }
 
 function ScenarioReadingPane({ detail, t }: ScenarioReadingPaneProps): ReactNode {

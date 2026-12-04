@@ -5,19 +5,19 @@
  */
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Translate } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { cp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScenarioDrillView } from '../src/client/ScenarioDrillView'
-import { en, zh, type ViewKey } from '../src/client/locale'
+import { en, NS, zh, type ViewKey } from '../src/client/locale'
 import type { GdPracticeApi } from '../src/client/api'
 import { fileBackedApi, remoteBackedApi } from './helpers/fixture'
 import { createWorkspace, type TestWorkspace } from './helpers/workspace'
 
 afterEach(cleanup)
 
-function translator(dictionary: Record<ViewKey, string>): Translate<ViewKey> {
+function translator(dictionary: Record<ViewKey, string>): PropsLocale<typeof NS>['t'] {
   return (key, params) => (dictionary[key as ViewKey] ?? key).replace(/\{(\w+)\}/g, (_match, name: string) =>
     String(params?.[name] ?? ''))
 }

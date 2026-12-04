@@ -4,7 +4,8 @@
  */
 declare const __GD_STYLE_TEXT__: string
 
-const STYLE_ID = '@local/dsh-gd-practitioner'
+const PLUGIN_ID = '@local/dsh-gd-practitioner'
+const SHEET_NAME = 'scenario-drill'
 
 /**
  * Append the compiled stylesheet and return its removal.
@@ -13,8 +14,8 @@ const STYLE_ID = '@local/dsh-gd-practitioner'
 export function installStyles(): () => void {
   if (typeof document === 'undefined') return () => {}
   const tag = document.createElement('style')
-  tag.dataset.plugin = STYLE_ID
-  tag.dataset.pluginCss = STYLE_ID
+  tag.dataset.plugin = PLUGIN_ID
+  tag.dataset.pluginCss = `${PLUGIN_ID}/${SHEET_NAME}`
   tag.textContent = __GD_STYLE_TEXT__
   document.head.appendChild(tag)
   return () => { tag.remove() }

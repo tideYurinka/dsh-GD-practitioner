@@ -18,7 +18,7 @@ describe('Client Remote adapter', () => {
       listDecks: async (): Promise<RemoteResult<DeckList>> => ({ ok: true, value: EMPTY_LIST }),
       reloadDecks: async (): Promise<RemoteResult<DeckList>> => ({ ok: true, value: EMPTY_LIST }),
       getDeckOverview: async (): Promise<RemoteResult<DeckOverview>> =>
-        (({ ok: true, value: { deck: { id: 'deck-1', title: 'Deck', cardLanguage: 'en', scenarioCount: 0, warningCount: 0 }, stages: [], scenarios: [], warnings: [] } })),
+        (({ ok: true, value: { deck: { id: 'deck-1', title: 'Deck', cardLanguage: 'en', scenarioCount: 0 }, stages: [], scenarios: [], warnings: [] } })),
       getScenarioDetail: async (): Promise<RemoteResult<ScenarioDetail>> => ({
         ok: true,
         value: {

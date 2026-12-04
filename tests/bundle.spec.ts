@@ -17,13 +17,33 @@ async function readJson<T>(path: string): Promise<T> {
   return JSON.parse(await readFile(path, 'utf8')) as T
 }
 
+/** Modules the browser loader always provides; only dependencies beyond these need a manifest entry. */
+const CLIENT_BASELINE = new Set([
+  'react',
+  'react/jsx-runtime',
+  'react-dom',
+  'react-dom/client',
+  '@deepseek-ai/cordis',
+  '@deepseek-ai/dsh-client-store',
+  '@deepseek-ai/dsh-client-ui-slots',
+  'zod',
+])
+
+function clientRequires(source: string): Set<string> {
+  return new Set([...source.matchAll(/\brequire\((['"])([^'"]+)\1\)/g)].map(match => match[2]!))
+}
+
+function nonBaseline(specifiers: Iterable<string>): Set<string> {
+  return new Set([...specifiers].filter(specifier => !CLIENT_BASELINE.has(specifier)))
+}
+
 describe('bundle manifest and display resources', () => {
   it('declares a locale-aware, single-row DSH bundle', async () => {
     const manifest = await readJson<{
       name: string
       exports: Record<string, unknown>
       files: string[]
-      dsh: { bundle: { patch: string }; client: { platform: string; inject: string[] } }
+      dsh: { bundle: { patch: string }; client: { platform: string; inject?: string[] } }
     }>(join(REPO_ROOT, 'package.json'))
 
     expect(manifest.name).toBe('@local/dsh-gd-practitioner')
@@ -34,13 +54,8 @@ describe('bundle manifest and display resources', () => {
     })
     expect(manifest.exports['./locale/*.json']).toBe('./locale/*.json')
     expect(manifest.dsh.client.platform).toBe('web')
-    expect(manifest.dsh.client.inject).toEqual([
-      '@deepseek-ai/dsh-api-gateway',
-      '@deepseek-ai/dsh-client-locale',
-      '@deepseek-ai/dsh-client-ui-conversation',
-      '@deepseek-ai/dsh-client-ui-renderer',
-      '@deepseek-ai/dsh-client-ui-session',
-    ])
+    const clientSource = await readFile(join(REPO_ROOT, 'dist/client.js'), 'utf8')
+    expect(nonBaseline(manifest.dsh.client.inject ?? [])).toEqual(nonBaseline(clientRequires(clientSource)))
     expect(manifest.files).toEqual(expect.arrayContaining(['dist/index.js', 'dist/client.js', 'cordis.patch.yml', 'icon.svg']))
   })
 
@@ -205,6 +220,7 @@ describe('runtime entrypoints', () => {
 
     expect(appended).toHaveLength(1)
     expect(appended[0]?.dataset.plugin).toBe('@local/dsh-gd-practitioner')
+    expect(appended[0]?.dataset.pluginCss).toBe('@local/dsh-gd-practitioner/scenario-drill')
     expect(appended[0]?.textContent).toContain('--dsw-alias-bg-base')
     for (const cleanup of cleanups) cleanup()
     expect(removed).toEqual(appended)

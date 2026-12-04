@@ -98,7 +98,10 @@ export const ScenarioCardSchema = z.strictObject({
   title: nonEmpty,
   stage: z.string().regex(STAGE_ID_PATTERN),
   sourcePerspective: z.enum(['core', 'peer', 'cross', 'open']),
-  sourceRefs: z.array(idSchema).optional(),
+  sourceRefs: z
+    .array(idSchema)
+    .refine(items => new Set(items).size === items.length, 'sourceRefs must be unique')
+    .optional(),
   likelihood: z.number().int().min(1).max(5),
   likelihoodReason: nonEmpty.optional(),
   background: nonEmpty,

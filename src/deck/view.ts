@@ -22,7 +22,6 @@ export const DeckSummarySchema = z.strictObject({
   title: z.string(),
   cardLanguage: z.string(),
   scenarioCount: z.number().int().min(0),
-  warningCount: z.number().int().min(0),
 })
 
 /** One deck stage definition as the browser displays it. */

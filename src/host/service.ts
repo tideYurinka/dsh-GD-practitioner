@@ -1,7 +1,6 @@
 /**
- * Host read seam for the Scenario Drill view. All deck browsing logic lives
- * here once, behind `@Remote`, so the same operations can later back both the
- * browser view and the shared `gd_practice` Agent tool.
+ * Read-only seam through which the Scenario Drill view reaches the host via
+ * `@Remote`; all deck browsing logic for the view lives here.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-fs'

@@ -27,6 +27,16 @@ describe('JSON Schema mirror parity', () => {
     }
   })
 
+  it('rejects duplicate Scenario Card sourceRefs (uniqueItems)', async () => {
+    const card = structuredClone(await yamlAt('scenarios/sc-02-challenge-assumption.yaml'))
+    card.sourceRefs = ['main-text', 'main-text']
+    const parsed = ScenarioCardSchema.safeParse(card)
+    expect(parsed.success).toBe(false)
+    if (!parsed.success) {
+      expect(parsed.error.issues.some(issue => issue.message.includes('unique'))).toBe(true)
+    }
+  })
+
   it('rejects duplicate A4 speakingCardIds (uniqueItems)', async () => {
     const manifest = structuredClone(await yamlAt('a4-sheet.yaml'))
     const sections = manifest.sections as Array<{ speakingCardIds: string[] }>
