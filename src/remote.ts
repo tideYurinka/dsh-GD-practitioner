@@ -37,9 +37,11 @@ import {
   DeckListSchema,
   DeckOverviewSchema,
   ScenarioDetailSchema,
+  SourceExcerptSchema,
   type DeckList,
   type DeckOverview,
   type ScenarioDetail,
+  type SourceExcerpt,
 } from './deck/view'
 
 export const GD_PRACTICE_PACKAGE = '@local/dsh-gd-practitioner'
@@ -53,6 +55,7 @@ export interface GdPracticeNamespace {
   reloadDecks(signal?: AbortSignal): Promise<RemoteResult<DeckList>>
   getDeckOverview(deckId: string, signal?: AbortSignal): Promise<RemoteResult<DeckOverview>>
   getScenarioDetail(deckId: string, scenarioId: string, signal?: AbortSignal): Promise<RemoteResult<ScenarioDetail>>
+  getSourceExcerpt(deckId: string, sourceId: string, signal?: AbortSignal): Promise<RemoteResult<SourceExcerpt>>
   listAttempts(input: ListAttempts, signal?: AbortSignal): Promise<RemoteResult<AttemptList>>
   submitDrillAttempt(input: SubmitDrillAttempt, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
   retryDrillAttempt(attemptId: string, signal?: AbortSignal): Promise<RemoteResult<DrillAttempt>>
@@ -76,6 +79,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
     'gd-practice/deck-not-found': { readonly deckId: string }
     'gd-practice/scenario-not-found': { readonly deckId: string; readonly scenarioId: string }
+    'gd-practice/source-not-found': { readonly deckId: string; readonly sourceId: string }
+    'gd-practice/action-forbidden': { readonly action: string }
     'gd-practice/attempt-not-found': { readonly attemptId: string }
     'gd-practice/attempt-not-retryable': { readonly attemptId: string; readonly status: string }
     'gd-practice/attempt-busy': { readonly attemptId: string }
@@ -150,6 +155,11 @@ const methods: TypertRemoteSpec['methods'] = {
       identifierParameter('scenarioId', 'stable scenario id inside that deck'),
     ],
     strictCodec(ScenarioDetailSchema, `${GD_PRACTICE_PACKAGE}#getScenarioDetail:result`, 'one scenario reading pane'),
+  ),
+  [`${GD_PRACTICE_NAMESPACE}/getSourceExcerpt`]: unaryMethod(
+    'Read the deck\'s bounded extract of one source catalog entry.',
+    [identifierParameter('deckId', 'deck directory id under the decks root'), identifierParameter('sourceId', 'stable source catalog id')],
+    strictCodec(SourceExcerptSchema, `${GD_PRACTICE_PACKAGE}#getSourceExcerpt:result`, 'bounded source excerpt'),
   ),
   [`${GD_PRACTICE_NAMESPACE}/listAttempts`]: unaryMethod(
     'List recent Drill Attempts of one deck, newest first.',

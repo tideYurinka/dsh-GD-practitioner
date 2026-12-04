@@ -40,6 +40,12 @@ const HOST_MODEL: TypertPackageModel = {
         },
         {
           kind: 'method',
+          name: 'getSourceExcerpt',
+          signature: 'getSourceExcerpt(deckId: string, sourceId: string, signal: AbortSignal): Promise<SourceExcerpt>',
+          summary: 'Read one source catalog entry with its bounded Exam Outline evidence.',
+        },
+        {
+          kind: 'method',
           name: 'listAttempts',
           signature: 'listAttempts(input: ListAttempts, signal: AbortSignal): Promise<AttemptList>',
           summary: "Read one deck's recent Drill Attempts, newest first and bounded.",

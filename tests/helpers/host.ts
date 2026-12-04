@@ -8,17 +8,60 @@ import AgentRegistry, { emitAgentEvent, type AgentFactory } from '@deepseek-ai/d
 import type { Agent, CreateAgentOptions, ResumeAgentOptions } from '@deepseek-ai/dsh-agent'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
 import { LlmAttemptId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { Session, SessionId, SessionSeq, SESSION_FORMAT_VERSION, type SessionHeader } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import type { PromptSection } from '@deepseek-ai/dsh-system-prompt'
-import type { ToolRestriction } from '@deepseek-ai/dsh-tools'
+import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
+import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import { join } from 'node:path'
 import { ConfigSchema, type Config } from '../../src/config'
 import { apply } from '../../src/index'
 import { createWorkspace, type TestWorkspace } from './workspace'
+
+/**
+ * Global tool the Coach allowlist has to hide. It exists only so a test can
+ * observe the restriction through the real registry instead of a recorded
+ * filter: a Coach sees `gd_practice` and not this one.
+ */
+export const PROBE_TOOL_NAME = 'gd_test_probe'
+
+const probeTool = defineTool({
+  name: PROBE_TOOL_NAME,
+  description: 'Harness-only probe: a global tool the Coach surface must not see.',
+  parameters: {},
+  output: {
+    schema: { type: 'object', additionalProperties: true },
+    render: () => [],
+  },
+  async execute() { return {} },
+})
+
+/**
+ * Build a stub Session whose header carries the creation metadata a real agent
+ * factory persists, so checks that read `session.header` see the same facts.
+ *
+ * @param id - session identity.
+ * @param meta - creation metadata; a resumed Coach Session keeps its subagent origin.
+ * @returns the detached stub Session.
+ */
+function stubSession(
+  id: SessionId,
+  meta: { readonly origin?: 'subagent'; readonly cwd?: string; readonly parentSession?: SessionId } | undefined,
+): Session {
+  const header: SessionHeader = {
+    version: SESSION_FORMAT_VERSION,
+    id,
+    createdAt: Date.now(),
+    isSeeded: false,
+    ...meta?.cwd === undefined ? {} : { cwd: meta.cwd },
+    ...meta?.parentSession === undefined ? {} : { parentSession: meta.parentSession },
+    ...meta?.origin === undefined ? {} : { origin: meta.origin },
+  }
+  return Session.create(id, undefined, header)
+}
 
 /** One Coach Agent turn the harness still has to drive. */
 interface PendingTurn {
@@ -104,7 +147,6 @@ export class CoachHarness {
   readonly agents: Agent[] = []
   readonly prompts: string[] = []
   readonly sections: PromptSection[] = []
-  readonly restrictions: ToolRestriction[] = []
   readonly disposed: Agent[] = []
   readonly resumes: ResumeAgentOptions[] = []
   /** Native Session logs the Host cold-reads through `ctx.get('sessionPersistence')`. */
@@ -112,33 +154,44 @@ export class CoachHarness {
   suppressions = 0
   /** When true a new prompt is answered by an empty completed turn. */
   autoReply = false
+  /**
+   * Mints the agent-scoped context each Coach runs in, supplied by the Host
+   * harness so the real tool registry can restrict that scope.
+   */
+  mintScope: ((key: object) => Scope) | undefined
   private pending: PendingTurn | undefined
   private readonly waiters: Array<(prompt: string) => void> = []
 
   readonly factory: AgentFactory = {
     createAgent: async (_ownerCtx, options) => {
       this.creates.push(options)
-      const agentCtx = this.root.extend()
-      const session = Session.create(options.sessionId)
-      const agent = this.stubAgent(agentCtx, session)
-      this.agents.push(agent)
-      await options.setup?.(agentCtx, agent)
+      const session = stubSession(options.sessionId, options.meta)
+      const agent = this.stubAgent(session)
+      const scope = this.enterScope(agent)
+      await options.setup?.(scope.ctx, agent)
       if (this.autoReply) queueMicrotask(() => { this.finish() })
       return {
         agent,
-        dispose: async () => { this.disposed.push(agent) },
+        dispose: async () => {
+          this.disposed.push(agent)
+          await scope.dispose()
+        },
       }
     },
     resume: async (_ownerCtx, options) => {
       this.resumes.push(options)
-      const agentCtx = this.root.extend()
-      const session = Session.create(options.resumeSessionId)
-      const agent = this.stubAgent(agentCtx, session)
-      this.agents.push(agent)
-      await options.setup?.(agentCtx, agent)
+      // Only this plugin resumes Coach Sessions, whose durable header keeps the
+      // subagent origin the creating factory stamped.
+      const session = stubSession(options.resumeSessionId, { origin: 'subagent' })
+      const agent = this.stubAgent(session)
+      const scope = this.enterScope(agent)
+      await options.setup?.(scope.ctx, agent)
       return {
         agent,
-        dispose: async () => { this.disposed.push(agent) },
+        dispose: async () => {
+          this.disposed.push(agent)
+          await scope.dispose()
+        },
       }
     },
   }
@@ -212,12 +265,21 @@ export class CoachHarness {
     this.pending = undefined
   }
 
-  private stubAgent(agentCtx: Context, session: Session): Agent {
+  /** Publish the agent in its own scope, keyed by the agent, as the loop does. */
+  private enterScope(agent: Agent): Scope {
+    const mint = this.mintScope
+    if (mint === undefined) throw new Error('the harness scope host is not mounted')
+    const scope = mint(agent)
+    ;(agent as { ctx: Context }).ctx = scope.ctx
+    this.agents.push(agent)
+    return scope
+  }
+
+  private stubAgent(session: Session): Agent {
     const handle: Partial<Agent> = {
       id: session.id,
       options: {},
       session,
-      ctx: agentCtx,
       status: 'idle',
       followup: (message) => {
         const text = message.content
@@ -293,19 +355,23 @@ export async function createHost(options: HostOptions = {}): Promise<HostHarness
   ctx.provide('systemPrompt', {
     section: (section: PromptSection) => { coach.sections.push(section); return () => {} },
     suppressRuntimeContext: () => { coach.suppressions += 1; return () => {} },
+    // The registry publishes its schema projection through this seam.
+    tools: () => () => {},
   } as never)
-  ctx.provide('tools', {
-    // Mirror `dsh-tools`: every restricted name must be a registered global
-    // tool, and this plugin registers none, so an unknown name rejects setup.
-    restrict: (filter: ToolRestriction) => {
-      const unknown = [...filter.allow ?? [], ...filter.deny ?? []]
-      if (unknown.length > 0) {
-        throw new Error(`tools.restrict() names unknown global tool ${unknown.map(name => `"${name}"`).join(', ')}`)
-      }
-      coach.restrictions.push(filter)
-      return () => {}
-    },
-  } as never)
+  // The real registry: argument validation, agent attribution, and output
+  // validation all run here, exactly as they do in a booted Host.
+  await ctx.plugin(Tools)
+  // Agent scopes are minted under a fiber that injects the services an agent
+  // context reaches, mirroring the loop's own plugin.
+  let mint: ((key: object) => Scope) | undefined
+  await ctx.plugin({
+    name: 'harness-agent-scopes',
+    inject: ['tools', 'systemPrompt'],
+    apply(hostCtx: Context) { mint = key => createScope(hostCtx, key) },
+  })
+  if (mint === undefined) throw new Error('the harness scope host did not mount')
+  coach.mintScope = mint
+  ctx.tools.register(probeTool)
   if (options.defaultModel !== undefined) {
     ctx.provide('agentDefaultModel', { currentSelection: () => options.defaultModel } as never)
   }

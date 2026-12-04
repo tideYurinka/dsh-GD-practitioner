@@ -75,6 +75,8 @@ export function createRemoteApi(ctx: Context, ensureMounted: () => Promise<unkno
     getDeckOverview: (deckId, signal) => unwrap(() => ctx.remote.gdPractice.getDeckOverview(deckId, signal)),
     getScenarioDetail: (deckId, scenarioId, signal) =>
       unwrap(() => ctx.remote.gdPractice.getScenarioDetail(deckId, scenarioId, signal)),
+    getSourceExcerpt: (deckId, sourceId, signal) =>
+      unwrap(() => ctx.remote.gdPractice.getSourceExcerpt(deckId, sourceId, signal)),
     listAttempts: (input, signal) => unwrap(() => ctx.remote.gdPractice.listAttempts(input, signal)),
     submitDrillAttempt: (input, signal) => unwrap(() => ctx.remote.gdPractice.submitDrillAttempt(input, signal)),
     retryDrillAttempt: (attemptId, signal) => unwrap(() => ctx.remote.gdPractice.retryDrillAttempt(attemptId, signal)),

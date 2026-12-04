@@ -7,7 +7,7 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { DrillAttemptSchema, type DrillAttempt, type SubmitDrillAttempt } from '../src/attempt/model'
 import { HOST_RESTARTED } from '../src/host/attempt-store'
 import { COACH_ERROR } from '../src/host/service'
-import { createHost, outerAgent, type HostHarness } from './helpers/host'
+import { createHost, outerAgent, PROBE_TOOL_NAME, type HostHarness } from './helpers/host'
 import { createWorkspace } from './helpers/workspace'
 
 const signal = new AbortController().signal
@@ -123,7 +123,12 @@ describe('Drill Attempt persistence and Coach Agent lifecycle', () => {
       expect(h.coach.sections[0]?.text).toContain('Never mention or infer response latency')
       expect(h.coach.sections[0]?.text).toContain('three sections')
       expect(h.coach.suppressions).toBe(1)
-      expect(h.coach.restrictions).toEqual([{ allow: [] }])
+      const coach = h.coach.agents[0]
+      if (coach === undefined) throw new Error('the Coach Agent was not created')
+      // The restriction is visible in the real registry: the shared tool stays,
+      // every other global tool is hidden from the Coach.
+      expect(h.ctx.tools.get('gd_practice', coach)).toBeDefined()
+      expect(h.ctx.tools.get(PROBE_TOOL_NAME, coach)).toBeUndefined()
     } finally {
       await h.cleanup()
     }

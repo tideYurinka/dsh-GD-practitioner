@@ -32,8 +32,9 @@ import {
   type SubmitDrillAttempt,
 } from '../attempt/model'
 import { loadDecks, type DeckCatalog, type DeckSource, type LoadedDeck, type LoadedScenario } from '../deck/loader'
-import { toDeckList, toDeckOverview, toScenarioDetail } from '../deck/project'
-import type { DeckList, DeckOverview, ScenarioDetail } from '../deck/view'
+import { toDeckList, toDeckOverview, toScenarioDetail, toSourceExcerpt } from '../deck/project'
+import type { SourceEntry } from '../deck/schemas'
+import type { DeckList, DeckOverview, ScenarioDetail, SourceExcerpt } from '../deck/view'
 import { AttemptStore, GD_PRACTICE_DOMAIN } from './attempt-store'
 import {
   coachSystemPrompt,
@@ -162,6 +163,23 @@ export class GdPracticeService extends TypertRemoteService {
     signal.throwIfAborted()
     const deck = await this.requireDeck(deckId)
     return toScenarioDetail(deck, this.requireScenario(deck, scenarioId).card)
+  }
+
+  /**
+   * Read the deck's bounded extract of one source catalog entry: its metadata
+   * plus the Exam Outline evidence that cites its tag. A longer extract is cut
+   * and flagged instead of streaming a whole preparation packet into a turn.
+   *
+   * @param deckId - deck holding the catalog entry.
+   * @param sourceId - source catalog id.
+   * @param signal - call cancellation.
+   * @returns the excerpt and whether it was truncated.
+   */
+  @Remote
+  async getSourceExcerpt(deckId: string, sourceId: string, signal: AbortSignal): Promise<SourceExcerpt> {
+    signal.throwIfAborted()
+    const deck = await this.requireDeck(deckId)
+    return toSourceExcerpt(deck, this.requireSource(deck, sourceId))
   }
 
   /**
@@ -401,6 +419,27 @@ export class GdPracticeService extends TypertRemoteService {
    */
   @Remote
   async updateAttemptNote(attemptId: string, note: string, signal: AbortSignal): Promise<DrillAttempt> {
+    return this.writeAttemptNote(this.ctx.agents.currentInitiator(), attemptId, note, signal)
+  }
+
+  /**
+   * Persist one review note for an explicit caller. The browser faces this
+   * through {@link updateAttemptNote} with the ambient initiator; the
+   * `gd_practice` tool passes the Agent the execution itself names, so the
+   * Coach scope holds even when no initiator boundary surrounds the call.
+   *
+   * @param caller - the writing Agent, or undefined for a browser caller.
+   * @param attemptId - attempt to annotate.
+   * @param note - note body; an empty note clears it.
+   * @param signal - call cancellation.
+   * @returns the updated attempt.
+   */
+  async writeAttemptNote(
+    caller: Agent | undefined,
+    attemptId: string,
+    note: string,
+    signal: AbortSignal,
+  ): Promise<DrillAttempt> {
     signal.throwIfAborted()
     const store = await this.attempts
     const attempt = store.get(attemptId)
@@ -412,7 +451,7 @@ export class GdPracticeService extends TypertRemoteService {
         { attemptId, maxChars: MAX_ATTEMPT_NOTE_CHARS },
       )
     }
-    this.requireNotePermission(store, attemptId)
+    this.requireNotePermission(store, attemptId, caller)
     return store.update(attemptId, (current) => {
       const next: DrillAttempt = { ...current }
       if (note.trim() === '') delete next.userNote
@@ -425,8 +464,11 @@ export class GdPracticeService extends TypertRemoteService {
    * Refuse a note write from a Coach Agent that belongs to a different attempt.
    * An outer host Agent annotates freely, and a browser caller has no initiator.
    */
-  private requireNotePermission(store: AttemptStore, attemptId: string): void {
-    const caller = this.ctx.agents.currentInitiator()
+  private requireNotePermission(
+    store: AttemptStore,
+    attemptId: string,
+    caller: Agent | undefined,
+  ): void {
     if (caller === undefined) return
     const coached = store.ownedBy(caller.session.id)
     if (coached === undefined || coached === attemptId) return
@@ -962,6 +1004,18 @@ export class GdPracticeService extends TypertRemoteService {
       throw new RemoteError('gd-practice/deck-not-found', `deck "${deckId}" is not loaded`, { deckId })
     }
     return deck
+  }
+
+  private requireSource(deck: LoadedDeck, sourceId: string): SourceEntry {
+    const entry = deck.meta.sourceCatalog.find(candidate => candidate.id === sourceId)
+    if (entry === undefined) {
+      throw new RemoteError(
+        'gd-practice/source-not-found',
+        `source "${sourceId}" is not in deck "${deck.meta.id}"`,
+        { deckId: deck.meta.id, sourceId },
+      )
+    }
+    return entry
   }
 
   private requireScenario(deck: LoadedDeck, scenarioId: string): LoadedScenario {

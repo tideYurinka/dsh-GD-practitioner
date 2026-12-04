@@ -14,12 +14,11 @@ export const COACH_SECTION_NAME = 'gd-practice:coach'
 export const COACH_SECTION_ORDER = -900
 
 /**
- * Tools a Coach Agent may see. `tools.restrict()` rejects names that are not
- * registered global tools, and this release registers none yet, so the Coach
- * Agent gets an empty surface rather than a name that would abort setup; the
- * shared `gd_practice` tool belongs to the ticket that registers it.
+ * Tools a Coach Agent may see: the shared read/note surface only, so a Coach
+ * can look up decks, sources, and history on demand but cannot reach any
+ * operation that mutates the drill loop.
  */
-export const COACH_TOOL_ALLOW: readonly string[] = []
+export const COACH_TOOL_ALLOW: readonly string[] = ['gd_practice']
 
 const COMMENT_LANGUAGE = {
   'zh-en': 'Write coaching comments in Chinese, but keep every quoted upgrade and the polished spoken version in natural English.',

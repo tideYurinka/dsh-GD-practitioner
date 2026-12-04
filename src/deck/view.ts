@@ -81,6 +81,16 @@ export const SpeakingCardViewSchema = z.strictObject({
   a4Included: z.boolean(),
 })
 
+/** Longest source excerpt the Host returns; a longer extract from the deck is cut. */
+export const SOURCE_EXCERPT_MAX_CHARS = 2000
+
+/** One bounded source read: the catalog entry plus the deck's Exam Outline evidence. */
+export const SourceExcerptSchema = z.strictObject({
+  source: SourceEntryViewSchema,
+  excerpt: z.string(),
+  truncated: z.boolean(),
+})
+
 /** The right reading pane for one Scenario Card. */
 export const ScenarioDetailSchema = z.strictObject({
   scenario: ScenarioSummarySchema,
@@ -101,3 +111,4 @@ export type DeckOverview = z.infer<typeof DeckOverviewSchema>
 export type SourceEntryView = z.infer<typeof SourceEntryViewSchema>
 export type SpeakingCardView = z.infer<typeof SpeakingCardViewSchema>
 export type ScenarioDetail = z.infer<typeof ScenarioDetailSchema>
+export type SourceExcerpt = z.infer<typeof SourceExcerptSchema>

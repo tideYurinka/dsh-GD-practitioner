@@ -14,7 +14,7 @@ import type {
 } from '../../src/attempt/model'
 import { createRemoteApi, type GdPracticeApi } from '../../src/client/api'
 import { loadDecks, type DeckCatalog, type DeckSource, type DeckSourceEntry } from '../../src/deck/loader'
-import { toDeckList, toDeckOverview, toScenarioDetail } from '../../src/deck/project'
+import { toDeckList, toDeckOverview, toScenarioDetail, toSourceExcerpt } from '../../src/deck/project'
 
 /**
  * A plain Node filesystem source rooted at one directory. It mirrors the
@@ -85,6 +85,14 @@ export function fileBackedApi(root: string, decksRoot: string): FileBackedApi {
       const deck = loaded.decks.find(candidate => candidate.meta.id === deckId)
       if (deck === undefined) throw new Error(`deck "${deckId}" is not loaded`)
       return toDeckOverview(deck)
+    },
+    async getSourceExcerpt(deckId, sourceId) {
+      const loaded = await current()
+      const deck = loaded.decks.find(candidate => candidate.meta.id === deckId)
+      if (deck === undefined) throw new Error(`deck "${deckId}" is not loaded`)
+      const entry = deck.meta.sourceCatalog.find(candidate => candidate.id === sourceId)
+      if (entry === undefined) throw new Error(`source "${sourceId}" is not in deck "${deckId}"`)
+      return toSourceExcerpt(deck, entry)
     },
     async getScenarioDetail(deckId, scenarioId) {
       const loaded = await current()

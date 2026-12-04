@@ -15,7 +15,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ConfigSchema, type Config } from '../src/config'
-import { DeckListSchema, DeckOverviewSchema, ScenarioDetailSchema } from '../src/deck/view'
+import { DeckListSchema, DeckOverviewSchema, ScenarioDetailSchema, SourceExcerptSchema, type SourceExcerpt } from '../src/deck/view'
 import { apply, GD_PRACTICE_HOST_CONTRIBUTION } from '../src/index'
 import { GD_PRACTICE_NAMESPACE, GD_PRACTICE_REMOTE } from '../src/remote'
 import { createWorkspace, type TestWorkspace } from './helpers/workspace'
@@ -34,6 +34,12 @@ async function mount(
   await ctx.plugin(StorageJson, { root: join(root, '.storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(AgentRegistry)
+  // The Host face registers the shared `gd_practice` tool; browsing does not
+  // depend on the registry, so this seam only needs the two methods it calls.
+  ctx.provide('tools', {
+    register: () => () => {},
+    restrict: () => () => {},
+  } as never)
   apply(ctx, ConfigSchema.parse({ decksRoot, ...overrides }))
   await ctx.gdPractice.ready
 }
@@ -254,6 +260,7 @@ describe('Host deck browsing seam', () => {
       'gdPractice/getAttemptDetail',
       'gdPractice/getDeckOverview',
       'gdPractice/getScenarioDetail',
+      'gdPractice/getSourceExcerpt',
       'gdPractice/listAttempts',
       'gdPractice/listDecks',
       'gdPractice/releaseAttemptHandle',
@@ -263,7 +270,7 @@ describe('Host deck browsing seam', () => {
       'gdPractice/submitDrillAttempt',
       'gdPractice/updateAttemptNote',
     ])
-    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(14)
+    expect(GD_PRACTICE_HOST_CONTRIBUTION.invocations).toHaveLength(15)
     expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followAttemptStream'))
       .toMatchObject({ mode: 'stream' })
     expect(GD_PRACTICE_REMOTE.descriptors.find(descriptor => descriptor.method === 'followStore'))
@@ -283,10 +290,25 @@ describe('Host deck browsing seam', () => {
           ok: true as const,
           value: await ctx.gdPractice.getDeckOverview(deckId, callSignal ?? signal),
         }),
+        getSourceExcerpt: async (deckId: string, sourceId: string, callSignal?: AbortSignal) => ({
+          ok: true as const,
+          value: await ctx.gdPractice.getSourceExcerpt(deckId, sourceId, callSignal ?? signal),
+        }),
       },
     } as unknown as TypertClientRemote
     await expect(overviewMethod.invoke(client, { deckId: 'sample-deck' }, signal))
       .resolves.toMatchObject({ ok: true, value: { deck: { id: 'sample-deck' } } })
+
+    const excerptMethod = GD_PRACTICE_REMOTE.methods['gdPractice/getSourceExcerpt']
+    if (excerptMethod === undefined) throw new Error('missing getSourceExcerpt descriptor')
+    const excerpt = (await excerptMethod.invoke(
+      client,
+      { deckId: 'sample-deck', sourceId: 'main-text' },
+      signal,
+    )) as unknown as { ok: true; value: SourceExcerpt } | { ok: false; error: { message: string } }
+    if (!excerpt.ok) throw new Error(`the excerpt Remote call failed: ${excerpt.error.message}`)
+    expect(SourceExcerptSchema.safeParse(excerpt.value).success).toBe(true)
+    expect(excerpt.value).toMatchObject({ source: { tag: 'M' }, truncated: false })
   })
 
   it('carries the configured speech provider preference into the browser page', async () => {

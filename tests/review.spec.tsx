@@ -154,6 +154,7 @@ function scriptedApi(root: string, decksRoot: string): ScriptedApi {
     reloadDecks: base.reloadDecks,
     getDeckOverview: base.getDeckOverview,
     getScenarioDetail: base.getScenarioDetail,
+    getSourceExcerpt: base.getSourceExcerpt,
     listAttempts: base.listAttempts,
     async submitDrillAttempt(input) {
       if (submitFailures > 0) {

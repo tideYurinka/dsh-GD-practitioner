@@ -1,15 +1,17 @@
 /** Derive the browser-facing projections from one validated deck load. */
 import type { DeckCatalog, LoadedDeck } from './loader'
 import type { ScenarioCard, SourceEntry } from './schemas'
-import type {
-  DeckList,
-  DeckOverview,
-  DeckSummary,
-  ScenarioDetail,
-  ScenarioSummary,
-  SourceEntryView,
-  SpeakingCardView,
-  StageView,
+import {
+  SOURCE_EXCERPT_MAX_CHARS,
+  type DeckList,
+  type DeckOverview,
+  type DeckSummary,
+  type ScenarioDetail,
+  type ScenarioSummary,
+  type SourceEntryView,
+  type SourceExcerpt,
+  type SpeakingCardView,
+  type StageView,
 } from './view'
 
 export function toDeckList(catalog: DeckCatalog): DeckList {
@@ -86,6 +88,48 @@ function a4IncludedCardIds(deck: LoadedDeck): ReadonlySet<string> {
     for (const id of section.speakingCardIds) ids.add(id)
   }
   return ids
+}
+
+/**
+ * The deck's own extract for one source. Scenario Decks keep no prose body for
+ * a source, so the readable evidence is the catalog entry plus every Exam
+ * Outline bullet that cites the source's tag, bounded for an Agent turn.
+ *
+ * @param deck - loaded deck supplying the Speaking Cards.
+ * @param entry - catalog entry whose tag is quoted by Exam Outline bullets.
+ * @returns the bounded excerpt and whether it was cut.
+ */
+export function toSourceExcerpt(deck: LoadedDeck, entry: SourceEntry): SourceExcerpt {
+  const prefix = new RegExp(`^\\[${entry.tag}\\]`)
+  const bullets: string[] = []
+  const seen = new Set<string>()
+  for (const scenario of deck.scenarios) {
+    for (const speakingCard of scenario.card.speakingCards) {
+      for (const bullet of speakingCard.examOutline) {
+        if (!prefix.test(bullet) || seen.has(bullet)) continue
+        seen.add(bullet)
+        bullets.push(bullet)
+      }
+    }
+  }
+  const text = [
+    `[${entry.tag}] ${entry.label}`,
+    `Kind: ${entry.kind}`,
+    ...entry.spokenCitation === undefined ? [] : [`Spoken citation: "${entry.spokenCitation}"`],
+    ...entry.a4Legend === undefined ? [] : [`A4 legend: ${entry.a4Legend}`],
+    ...entry.verificationNote === undefined ? [] : [`Verification note: ${entry.verificationNote}`],
+    '',
+    'Exam Outline evidence:',
+    ...bullets.length === 0
+      ? ['- (no Exam Outline bullet cites this source)']
+      : bullets.map(bullet => `- ${bullet}`),
+  ].join('\n')
+  const truncated = text.length > SOURCE_EXCERPT_MAX_CHARS
+  return {
+    source: toSourceEntryView(entry),
+    excerpt: truncated ? text.slice(0, SOURCE_EXCERPT_MAX_CHARS) : text,
+    truncated,
+  }
 }
 
 function toSourceEntryView(entry: SourceEntry): SourceEntryView {
