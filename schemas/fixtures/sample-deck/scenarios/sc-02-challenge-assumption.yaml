@@ -1,0 +1,48 @@
+id: sc-02-challenge-assumption
+order: 2
+title: "Challenging an overstated fast-charging efficiency claim"
+stage: stage2
+sourcePerspective: cross
+sourceRefs:
+  - main-text
+  - src-a
+  - src-b
+  - ext-1
+likelihood: 4
+likelihoodReason: "Common Stage 2 cross-source tension where a peer extrapolates single-depot fast-charging numbers without grid peak penalties."
+background: "Midway through Stage 2, the group is proposing a rollout plan for an older suburban depot with limited substation headroom."
+priorTurns:
+  - speaker: "Peer A"
+    text: "Suburban routes have longer layovers, so maybe charging speed matters less there."
+latestTurn:
+  speaker: "Peer B"
+  text: "Actually, Report B shows high-power depot chargers work fine on paper, so swapping stations are completely unnecessary anywhere in the city."
+speakingCards:
+  - id: sc-02-polite-counter-ext
+    moveType: challenge_politely
+    whenToUse: "@ Peer dismisses swap outright -> [~] Narrow scope with peak-load data"
+    sourceRefs:
+      - src-a
+      - src-b
+      - ext-1
+    examOutline:
+      - "Concede [B] fast-charging fit for strong-grid central hubs"
+      - "[A] + [1] Suburban peak-tariff & turnaround gap (8 min vs 42 min; -18% peak tariff)"
+      - "=> Ask: hybrid rollout by substation headroom?"
+    practiceScript:
+      text: "That is a fair point for central hubs where Report B shows strong grid capacity. However, treating fast charging as a universal fix overlooks older suburban depots with tight substation limits. Depot Study A notes that swapping shifts battery charging to off-peak hours. In fact, the 2024 municipal fleet reliability benchmark reports an eight-minute swap compared with forty-two minutes for fast charging, alongside an eighteen percent peak-tariff drop. Would a hybrid rollout based on local substation headroom make more sense?"
+      estimatedSeconds: 46
+  - id: sc-02-packet-fallback
+    moveType: bridge_perspective
+    whenToUse: "@ Peer dismisses swap (packet-only) -> [=] Reconcile [A] & [B] by site"
+    sourceRefs:
+      - main-text
+      - src-a
+      - src-b
+    examOutline:
+      - "[B] Fast-charge strength: lower vehicle standardization burden"
+      - "[A] Swap strength: deferred substation upgrade in constrained depots"
+      - "[M] Site-matched hybrid strategy"
+    practiceScript:
+      text: "Report B makes a solid case that fast charging avoids standardizing battery packs across different bus models. At the same time, Depot Study A highlights that constrained suburban depots face expensive substation upgrades under high-power charging. Putting both readings together with the main overview, the choice does not have to be all or nothing. Matching each depot to its existing grid headroom could capture the strengths of both approaches."
+      estimatedSeconds: 36

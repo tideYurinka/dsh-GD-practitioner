@@ -1,0 +1,40 @@
+id: sc-01-opening-summary
+order: 1
+title: "Opening summary on bus fleet turnaround bottlenecks"
+stage: stage1
+sourcePerspective: core
+sourceRefs:
+  - main-text
+  - src-a
+likelihood: 5
+likelihoodReason: "Opening framing turn summarizing the core tension from the main reading before specialist notes enter."
+background: "Stage 1 has just begun. The group needs a crisp opening summary of the central operational trade-off in the main reading before comparing specialist deployment notes."
+priorTurns: []
+latestTurn:
+  speaker: "Host / Prompt"
+  text: "Let us open Stage 1 by identifying the main operational trade-off highlighted in the main reading and deciding which metric should anchor our comparison."
+speakingCards:
+  - id: sc-01-open-frame
+    moveType: open_summary
+    whenToUse: "@ Stage 1 start -> [+] Frame core trade-off & invite peer metric"
+    sourceRefs:
+      - main-text
+      - src-a
+    examOutline:
+      - "[M] Core tension: bus turnaround speed vs depot grid upgrades"
+      - "[A] Modular swap option: off-peak pack charging + lower transformer load"
+      - "=> Ask: priority metric (uptime vs grid cost)?"
+    practiceScript:
+      text: "To kick off Stage 1, the main reading centers on a clear operational trade-off. Transit agencies want fast bus turnaround, yet rapid depot charging puts heavy strain on local power grids. From Depot Study A, modular battery swapping decouples charging from the bus schedule. Packs can charge slowly off-peak, which reduces transformer spikes. Before diving deeper, which metric should anchor our comparison today, fleet uptime or grid upgrade cost?"
+      estimatedSeconds: 38
+  - id: sc-01-open-probe
+    moveType: ask_probe
+    whenToUse: "@ Group hesitant on scope -> [?] Narrow criteria to reliability & cost"
+    sourceRefs:
+      - main-text
+    examOutline:
+      - "[M] Two core constraints: route schedule reliability + capital budget"
+      - "=> Ask: reliability first or capital budget first?"
+    practiceScript:
+      text: "Since the main reading covers several factors, narrowing our criteria early might keep the discussion focused. The text repeatedly returns to two practical constraints, daily route reliability and upfront infrastructure cost. Should we weigh daily service reliability first, or start with the capital budget limits?"
+      estimatedSeconds: 24

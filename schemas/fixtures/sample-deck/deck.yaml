@@ -1,0 +1,56 @@
+id: sample-deck
+title: "Sample Engineering Discussion Deck (Synthetic Fixture)"
+cardLanguage: en
+strictExamLanguage: true
+focusSourceId: src-a
+notes: "Synthetic desensitized fixture for schema validation, unit tests, and DSH Scenario Drill plugin end-to-end verification."
+
+stages:
+  - id: stage1
+    label: "Stage 1: Critical Text Evaluation"
+    targetDurationMinutes: "12-15 min"
+    description: "Evaluate core claims, evidence quality, and trade-offs across the main reading and assigned specialist notes."
+  - id: stage2
+    label: "Stage 2: Applied Extension"
+    targetDurationMinutes: "8-10 min"
+    description: "Apply principles from the readings to an unseen engineering deployment scenario under resource constraints."
+
+rubric:
+  maxTotalScore: 15
+  dimensions:
+    - key: content
+      label: "Content development"
+      maxScore: 5
+      band5Summary: "Relevant, well-structured points grounded in sources; explains technical terms plainly; distinguishes facts from opinions."
+    - key: interaction
+      label: "Interactive skills"
+      maxScore: 5
+      band5Summary: "Actively builds on peers, clarifies or challenges constructively, invites participation, and contributes without dominating or reading a script."
+    - key: language
+      label: "Language"
+      maxScore: 5
+      band5Summary: "Accurate, flexible academic spoken English with clear phrasing suitable for technical and general listeners."
+
+sourceCatalog:
+  - id: main-text
+    tag: "M"
+    kind: main
+    label: "Municipal Transit Electrification Overview (Synthetic Main Reading)"
+    spokenCitation: "the main transit electrification reading"
+  - id: src-a
+    tag: "A"
+    kind: assigned_source
+    label: "Modular Battery Swapping Depot Study (Synthetic Specialist Note A)"
+    spokenCitation: "Depot Study A on modular battery swapping"
+  - id: src-b
+    tag: "B"
+    kind: peer_source
+    label: "Depot Fast-Charging Grid Load Report (Synthetic Specialist Note B)"
+    spokenCitation: "Report B on depot fast-charging grid loads"
+  - id: ext-1
+    tag: "1"
+    kind: external
+    label: "Synthetic Municipal Fleet Reliability Benchmark 2024"
+    spokenCitation: "the 2024 municipal fleet reliability benchmark"
+    a4Legend: "2024 Fleet Benchmark: 8 min swap vs 42 min fast-charge turnaround; 18% peak-tariff drop"
+    verificationNote: "Purely synthetic fixture value for plugin testing; never used in real exam preparation."

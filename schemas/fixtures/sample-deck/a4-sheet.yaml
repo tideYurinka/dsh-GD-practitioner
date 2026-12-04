@@ -1,0 +1,13 @@
+deckId: sample-deck
+title: "Sample Transit Electrification Discussion Outline"
+notesPolicy: "Telegraphic noun-phrase exam notes only; zero verbatim scripts."
+sections:
+  - id: stage1-core
+    title: "Stage 1: Opening & Core Trade-Off"
+    speakingCardIds:
+      - sc-01-open-frame
+  - id: stage2-hybrid
+    title: "Stage 2: Cross-Source Rebuttal & Hybrid Rollout"
+    speakingCardIds:
+      - sc-02-polite-counter-ext
+      - sc-02-packet-fallback
