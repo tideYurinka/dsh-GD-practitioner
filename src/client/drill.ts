@@ -8,22 +8,32 @@
 export const DRILL_CONSTANTS = {
   /** Ignore jump-ins this soon after the reveal starts so a double tap cannot skip the cue. */
   DEBOUNCE_REVEAL_MS: 300,
+  /** Push-to-Talk taps shorter than this never become a transcription request. */
+  MIN_PTT_SPEAK_MS: 400,
   /** Hard stop for a spoken response. */
   MAX_SPEAKING_MS: 120_000,
 } as const
 
-export type DrillPhase = 'comprehending' | 'revealing' | 'waiting' | 'speaking' | 'evaluating'
+export type DrillPhase =
+  | 'comprehending'
+  | 'revealing'
+  | 'waiting'
+  | 'speaking'
+  | 'transcribing'
+  | 'editing'
+  | 'evaluating'
 
 /** Everything a failed or completed Drill Attempt needs from the drill loop. */
 export interface DrillSubmission {
   deckId: string
   scenarioId: string
-  inputMode: 'text'
+  inputMode: 'voice' | 'text'
   comprehensionTimeMs: number
   waitTimeMs: number
   speakingTimeMs: number
   interruptedEarly: boolean
   latestTurnRevealedText: string
+  rawTranscript?: string
   editedTranscript: string
 }
 
@@ -38,7 +48,15 @@ export interface DrillState {
   comprehensionTimeMs: number
   waitTimeMs: number
   speakingTimeMs: number
+  /** Monotonic start of the speaking measurement; zero outside a measured turn. */
+  speakingStartedAt: number
+  inputMode: 'voice' | 'text'
   draft: string
+  rawTranscript: string
+  /** In-memory recording kept for retry or manual fallback after a failed/empty transcription. */
+  audio: Uint8Array | undefined
+  transcriptionError: 'empty' | 'failed' | undefined
+  transcriptionMessage: string | undefined
   submission: DrillSubmission | undefined
   drawerOpen: boolean
   openScriptCardIds: readonly string[]
@@ -55,10 +73,19 @@ export type DrillAction =
   | { type: 'FINISH_COMPREHENDING'; now: number; comprehensionTimeMs: number }
   | { type: 'ADVANCE_REVEAL' }
   | { type: 'SKIP_REVEAL' }
-  | { type: 'INTERRUPT_REVEAL'; now: number }
-  | { type: 'START_SPEAKING'; waitTimeMs: number }
+  | { type: 'INTERRUPT_REVEAL'; now: number; startedAt: number; inputMode: 'voice' | 'text' }
+  | { type: 'START_SPEAKING'; waitTimeMs: number; startedAt: number; inputMode: 'voice' | 'text' }
   | { type: 'TICK_WAIT'; waitTimeMs: number }
   | { type: 'TICK_SPEAKING'; speakingTimeMs: number }
+  | { type: 'END_SPEAKING'; speakingTimeMs: number; audio: Uint8Array }
+  | { type: 'TRANSCRIPTION_DONE'; text: string }
+  | { type: 'TRANSCRIPTION_FAILED'; message: string }
+  | { type: 'RETRY_TRANSCRIPTION' }
+  | { type: 'CANCEL_TRANSCRIBING' }
+  | { type: 'CANCEL_VOICE' }
+  | { type: 'RESUME_REVEAL'; now: number }
+  | { type: 'ABORT_VOICE'; returnTo: 'waiting' | 'editing' }
+  | { type: 'RERECORD' }
   | { type: 'UPDATE_DRAFT'; text: string }
   | { type: 'SUBMIT'; speakingTimeMs: number }
   | { type: 'TOGGLE_DRAWER' }
@@ -82,7 +109,13 @@ export function createDrillState(seed: DrillSeed): DrillState {
     comprehensionTimeMs: 0,
     waitTimeMs: 0,
     speakingTimeMs: 0,
+    speakingStartedAt: 0,
+    inputMode: 'text',
     draft: '',
+    rawTranscript: '',
+    audio: undefined,
+    transcriptionError: undefined,
+    transcriptionMessage: undefined,
     submission: undefined,
     drawerOpen: false,
     openScriptCardIds: [],
@@ -98,15 +131,32 @@ function submitted(state: DrillState, speakingTimeMs: number): DrillState {
   const submission: DrillSubmission = {
     deckId: state.deckId,
     scenarioId: state.scenarioId,
-    inputMode: 'text',
+    inputMode: state.inputMode,
     comprehensionTimeMs: state.comprehensionTimeMs,
     waitTimeMs: state.waitTimeMs,
     speakingTimeMs,
     interruptedEarly: state.interruptedEarly,
     latestTurnRevealedText: revealedText(state),
+    ...state.inputMode === 'voice' ? { rawTranscript: state.rawTranscript } : {},
     editedTranscript: state.draft.trim(),
   }
   return { ...state, phase: 'evaluating', speakingTimeMs, submission }
+}
+
+function backToWaiting(state: DrillState): DrillState {
+  return {
+    ...state,
+    phase: 'waiting',
+    speakingTimeMs: 0,
+    speakingStartedAt: 0,
+    inputMode: 'text',
+    draft: '',
+    rawTranscript: '',
+    audio: undefined,
+    transcriptionError: undefined,
+    transcriptionMessage: undefined,
+    waitTimeMs: 0,
+  }
 }
 
 export function drillReducer(state: DrillState, action: DrillAction): DrillState {
@@ -141,6 +191,8 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
       return {
         ...state,
         phase: 'speaking',
+        inputMode: action.inputMode,
+        speakingStartedAt: action.startedAt,
         interruptedEarly: state.revealedWordCount < state.words.length,
         waitTimeMs: 0,
         speakingTimeMs: 0,
@@ -148,7 +200,14 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
     }
     case 'START_SPEAKING': {
       if (state.phase !== 'waiting') return state
-      return { ...state, phase: 'speaking', waitTimeMs: action.waitTimeMs, speakingTimeMs: 0 }
+      return {
+        ...state,
+        phase: 'speaking',
+        inputMode: action.inputMode,
+        speakingStartedAt: action.startedAt,
+        waitTimeMs: action.waitTimeMs,
+        speakingTimeMs: 0,
+      }
     }
     case 'TICK_WAIT':
       if (state.phase !== 'waiting') return state
@@ -158,12 +217,96 @@ export function drillReducer(state: DrillState, action: DrillAction): DrillState
       const elapsed = Math.min(action.speakingTimeMs, DRILL_CONSTANTS.MAX_SPEAKING_MS)
       if (elapsed < DRILL_CONSTANTS.MAX_SPEAKING_MS) return { ...state, speakingTimeMs: elapsed }
       if (state.draft.trim() === '') return { ...state, speakingTimeMs: DRILL_CONSTANTS.MAX_SPEAKING_MS }
+      if (state.inputMode === 'voice') return { ...state, speakingTimeMs: DRILL_CONSTANTS.MAX_SPEAKING_MS }
       return submitted(state, DRILL_CONSTANTS.MAX_SPEAKING_MS)
+    }
+    case 'END_SPEAKING': {
+      if (state.phase !== 'speaking' || state.inputMode !== 'voice') return state
+      return {
+        ...state,
+        phase: 'transcribing',
+        speakingTimeMs: Math.min(action.speakingTimeMs, DRILL_CONSTANTS.MAX_SPEAKING_MS),
+        audio: action.audio,
+        rawTranscript: '',
+        transcriptionError: undefined,
+        transcriptionMessage: undefined,
+      }
+    }
+    case 'TRANSCRIPTION_DONE': {
+      if (state.phase !== 'transcribing') return state
+      const text = action.text.trim()
+      return {
+        ...state,
+        phase: 'editing',
+        draft: text,
+        rawTranscript: text,
+        transcriptionError: text === '' ? 'empty' : undefined,
+        transcriptionMessage: undefined,
+      }
+    }
+    case 'TRANSCRIPTION_FAILED': {
+      if (state.phase !== 'transcribing') return state
+      return {
+        ...state,
+        phase: 'editing',
+        draft: '',
+        transcriptionError: 'failed',
+        transcriptionMessage: action.message,
+      }
+    }
+    case 'RETRY_TRANSCRIPTION': {
+      if (state.phase !== 'editing' || state.audio === undefined) return state
+      return {
+        ...state,
+        phase: 'transcribing',
+        transcriptionError: undefined,
+        transcriptionMessage: undefined,
+      }
+    }
+    case 'CANCEL_TRANSCRIBING': {
+      if (state.phase !== 'transcribing') return state
+      return {
+        ...state,
+        phase: 'editing',
+        draft: state.rawTranscript,
+        transcriptionError: undefined,
+        transcriptionMessage: undefined,
+      }
+    }
+    case 'CANCEL_VOICE': {
+      if (state.phase !== 'speaking' || state.inputMode !== 'voice') return state
+      return backToWaiting(state)
+    }
+    case 'RESUME_REVEAL': {
+      if (state.phase !== 'speaking' || state.inputMode !== 'voice') return state
+      return {
+        ...state,
+        phase: 'revealing',
+        inputMode: 'text',
+        interruptedEarly: false,
+        speakingTimeMs: 0,
+        speakingStartedAt: 0,
+        waitTimeMs: 0,
+        revealEnteredAt: action.now,
+      }
+    }
+    case 'ABORT_VOICE': {
+      if (action.returnTo === 'editing') {
+        if (state.phase !== 'transcribing') return state
+        return { ...state, phase: 'editing', draft: state.rawTranscript }
+      }
+      if (state.phase !== 'speaking') return state
+      return backToWaiting(state)
+    }
+    case 'RERECORD': {
+      if (state.phase !== 'editing') return state
+      return backToWaiting(state)
     }
     case 'UPDATE_DRAFT':
       return { ...state, draft: action.text }
     case 'SUBMIT': {
-      if (state.phase !== 'speaking' || state.draft.trim() === '') return state
+      if (state.phase !== 'speaking' && state.phase !== 'editing') return state
+      if (state.draft.trim() === '') return state
       return submitted(state, Math.min(action.speakingTimeMs, DRILL_CONSTANTS.MAX_SPEAKING_MS))
     }
     case 'TOGGLE_DRAWER':
@@ -212,7 +355,12 @@ export function revealDelayMs(previousWord: string | undefined, wpm: number): nu
   return Math.round((60_000 / wpm) * multiplier)
 }
 
-/** Arrow navigation stays put while a spoken turn is in flight. */
+/** Arrow navigation stays put while a spoken turn is in flight or being edited. */
 export function isArrowBlocked(phase: DrillPhase): boolean {
-  return phase === 'speaking'
+  return phase === 'speaking' || phase === 'transcribing' || phase === 'editing'
+}
+
+/** Map the live RMS level onto the coarse band the top-bar waveform draws. */
+export function waveLevelOf(amplitude: number): number {
+  return Math.min(8, Math.max(0, Math.round(Math.sqrt(Math.max(0, amplitude)) * 12)))
 }

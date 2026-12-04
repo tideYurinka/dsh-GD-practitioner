@@ -8,10 +8,13 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { ConfigSchema, type Config } from '../config'
 import { GD_PRACTICE_CONTRIBUTION } from '../remote'
 import { createRemoteApi } from './api'
+import { createBrowserAudioCapture } from './audio'
 import { en, NS, zh } from './locale'
 import { ScenarioDrillView } from './ScenarioDrillView'
+import { createRemoteSpeech } from './speech'
 import { installStyles } from './styles'
 
 /** Services required to mount the view: the slot registry, locale dictionaries, and Remote carrier. */
@@ -23,11 +26,19 @@ type ScenarioDrillSlotProps = PropsLocale<typeof NS>
  * Register the tab and its data port, and withdraw the Remote contribution on unload.
  *
  * @param ctx - browser plugin context.
+ * @param config - optional plugin row config; the browser row may omit it.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: Config = ConfigSchema.parse({})): void {
   ctx.effect(() => installStyles(), 'gd-practitioner: stylesheet')
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'gd-practitioner: dictionaries')
   const t = ctx.locale.bind(NS)
+  const injectedProvider = (globalThis as { __GD_PRACTITIONER_SPEECH_PROVIDER__?: unknown })
+    .__GD_PRACTITIONER_SPEECH_PROVIDER__
+  const preferredSpeechProviderId = typeof injectedProvider === 'string' && injectedProvider !== ''
+    ? injectedProvider
+    : config.speechProviderId
+  const speech = createRemoteSpeech(ctx)
+  const audio = createBrowserAudioCapture()
 
   let mounting: Promise<() => Promise<void>> | undefined
   let disposed = false
@@ -52,5 +63,13 @@ export function apply(ctx: Context): void {
     order: 20,
     locale: NS,
     label: () => t('view.label'),
-  }, ({ t: seat }: ScenarioDrillSlotProps) => <ScenarioDrillView api={api} t={seat} />))
+  }, ({ t: seat }: ScenarioDrillSlotProps) => (
+    <ScenarioDrillView
+      api={api}
+      t={seat}
+      speech={speech}
+      audio={audio}
+      preferredSpeechProviderId={preferredSpeechProviderId}
+    />
+  )))
 }

@@ -3,11 +3,17 @@
  * independently scrolling content pane with Agent-style sticky auto-scroll,
  * and the fixed-coordinate action dock. The scenario id is the React key, so a
  * card switch remounts this workspace and resets every drill-local timer.
+ *
+ * Voice input is Push-to-Talk: holding Space or the primary button records,
+ * releasing freezes the speaking measurement and transcribes without letting
+ * ASR latency enter the timer.
  */
 import { useEffect, useReducer, useRef, useState } from 'react'
-import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ScenarioDetail, SpeakingCardView } from '../deck/view'
+import type { SpeechProviderId } from '@deepseek-ai/dsh-experimental-speech-to-text/types'
+import { AudioCaptureError, audioBase64, type AudioCapturePort, type AudioRecorder } from './audio'
 import {
   DRILL_CONSTANTS,
   createDrillState,
@@ -19,34 +25,56 @@ import {
   revealDelayMs,
   speakingTone,
   waitTone,
+  waveLevelOf,
   type DrillSubmission,
 } from './drill'
 import { NS } from './locale'
+import { messageOf } from './message'
 import type { RevealWpm } from './preferences'
+import type { SpeechPort } from './speech'
 import styles from './ScenarioDrillView.module.css'
 
 /** Distance from the bottom that still counts as "following" the stream. */
 const NEAR_BOTTOM_PX = 48
+/** Waveform sampling cadence while the microphone is live. */
+const WAVE_INTERVAL_MS = 80
+
+/** Voice ports and provider the view selected for this deck card. */
+export interface DrillVoice {
+  audio: AudioCapturePort
+  speech: SpeechPort
+  providerId?: SpeechProviderId
+  /** Host-declared recording cap; defaults to the drill's own 120s limit. */
+  maxDurationSeconds?: number
+}
 
 export interface DrillWorkspaceProps {
   deckId: string
   detail: ScenarioDetail
+  /** Deck language hint passed to every formal transcription request. */
+  cardLanguage: string
   wpm: RevealWpm
   canPrevious: boolean
   canNext: boolean
+  /** Present only while the view is in voice mode; absent means pure keyboard. */
+  voice?: DrillVoice
   onSubmitAttempt?: (submission: DrillSubmission) => void
   onNavigate: (direction: -1 | 1) => void
+  onVoiceFailure?: (reason: 'permission' | 'unavailable') => void
   t: PropsLocale<typeof NS>['t']
 }
 
 export function DrillWorkspace({
   deckId,
   detail,
+  cardLanguage,
   wpm,
   canPrevious,
   canNext,
+  voice,
   onSubmitAttempt,
   onNavigate,
+  onVoiceFailure,
   t,
 }: DrillWorkspaceProps): ReactNode {
   const [state, dispatch] = useReducer(drillReducer, {
@@ -55,6 +83,7 @@ export function DrillWorkspace({
     latestTurnText: detail.latestTurn.text,
   }, createDrillState)
   const words = state.words
+  const voiceMode = voice !== undefined
 
   const containerRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -68,10 +97,261 @@ export function DrillWorkspace({
   const mounted = useRef(false)
   const [showBackToBottom, setShowBackToBottom] = useState(false)
 
+  const stateRef = useRef(state)
+  stateRef.current = state
+
+  const pttActive = useRef(false)
+  const startedDuringReveal = useRef(false)
+  const activeVoice = useRef<DrillVoice | undefined>(undefined)
+  const pttStartedAt = useRef(0)
+  const pttTimer = useRef<number | undefined>(undefined)
+  const captureRef = useRef<AudioRecorder | undefined>(undefined)
+  const captureGeneration = useRef(0)
+  const transcribeAbort = useRef<AbortController | undefined>(undefined)
+  const transcribeGeneration = useRef(0)
+  const recordingRef = useRef(false)
+  const aliveRef = useRef(true)
+  const finishVoiceRef = useRef<() => void>(() => undefined)
+
+  const [recording, setRecording] = useState(false)
+  const [waveLevel, setWaveLevel] = useState(0)
+  const [voiceHint, setVoiceHint] = useState<string | undefined>()
+
+  const clearPttTimer = (): void => {
+    if (pttTimer.current !== undefined) {
+      window.clearTimeout(pttTimer.current)
+      pttTimer.current = undefined
+    }
+  }
+
+  /** Detach the recorder and clear the waveform UI, leaving stop/dispose to the caller. */
+  const detachCapture = (): AudioRecorder | undefined => {
+    const recorder = captureRef.current
+    captureRef.current = undefined
+    recordingRef.current = false
+    setRecording(false)
+    setWaveLevel(0)
+    return recorder
+  }
+
+  /** Drop a voice turn that will never produce audio. */
+  const abandonVoiceTurn = (): void => {
+    if (stateRef.current.phase !== 'speaking') return
+    dispatch(startedDuringReveal.current
+      ? { type: 'RESUME_REVEAL', now: Date.now() }
+      : { type: 'CANCEL_VOICE' })
+  }
+
+  const startCapture = async (): Promise<void> => {
+    const port = activeVoice.current
+    if (port === undefined) return
+    const generation = ++captureGeneration.current
+    recordingRef.current = true
+    setRecording(true)
+    try {
+      const recorder = await port.audio.start()
+      if (!aliveRef.current || generation !== captureGeneration.current || !pttActive.current) {
+        recorder.dispose()
+        return
+      }
+      captureRef.current = recorder
+    } catch (error) {
+      if (generation !== captureGeneration.current) return
+      captureGeneration.current++
+      detachCapture()
+      pttActive.current = false
+      clearPttTimer()
+      setVoiceHint(t('voice.captureFailed'))
+      onVoiceFailure?.(error instanceof AudioCaptureError && error.kind === 'permission'
+        ? 'permission'
+        : 'unavailable')
+      abandonVoiceTurn()
+    }
+  }
+
+  const beginPushToTalk = (): void => {
+    if (voice === undefined || pttActive.current) return
+    const current = stateRef.current
+    if (current.phase !== 'waiting' && current.phase !== 'revealing') return
+    const now = Date.now()
+    if (current.phase === 'revealing'
+      && now - current.revealEnteredAt < DRILL_CONSTANTS.DEBOUNCE_REVEAL_MS) return
+    setVoiceHint(undefined)
+    activeVoice.current = voice
+    startedDuringReveal.current = current.phase === 'revealing'
+    pttActive.current = true
+    pttStartedAt.current = now
+    void startCapture()
+    if (current.phase === 'revealing') {
+      dispatch({ type: 'INTERRUPT_REVEAL', now, startedAt: now, inputMode: 'voice' })
+      return
+    }
+    // Keep the wait timer untouched during the accidental-tap window; only a
+    // real hold freezes the wait at the moment the user pressed.
+    pttTimer.current = window.setTimeout(() => {
+      pttTimer.current = undefined
+      if (!pttActive.current) return
+      dispatch({
+        type: 'START_SPEAKING',
+        waitTimeMs: Math.max(0, pttStartedAt.current - waitStartedAt.current),
+        startedAt: pttStartedAt.current,
+        inputMode: 'voice',
+      })
+    }, DRILL_CONSTANTS.MIN_PTT_SPEAK_MS)
+  }
+
+  const runTranscription = async (audio: Uint8Array): Promise<void> => {
+    const port = activeVoice.current?.speech
+    if (port === undefined || !aliveRef.current) return
+    const controller = new AbortController()
+    transcribeAbort.current?.abort()
+    transcribeAbort.current = controller
+    const generation = ++transcribeGeneration.current
+    try {
+      const providerId = activeVoice.current?.providerId
+      const transcript = await port.transcribe({
+        audioBase64: audioBase64(audio),
+        ...providerId === undefined ? {} : { providerId },
+        language: cardLanguage,
+      }, controller.signal)
+      if (generation !== transcribeGeneration.current || controller.signal.aborted) return
+      dispatch({ type: 'TRANSCRIPTION_DONE', text: transcript.text })
+    } catch (error) {
+      if (generation !== transcribeGeneration.current || controller.signal.aborted) return
+      dispatch({ type: 'TRANSCRIPTION_FAILED', message: messageOf(error) })
+    } finally {
+      if (transcribeAbort.current === controller) transcribeAbort.current = undefined
+    }
+  }
+
+  const finishPushToTalk = (): void => {
+    if (!pttActive.current) return
+    pttActive.current = false
+    clearPttTimer()
+    const now = Date.now()
+    const pressedAt = pttStartedAt.current
+    const limitMs = Math.min(
+      DRILL_CONSTANTS.MAX_SPEAKING_MS,
+      (activeVoice.current?.maxDurationSeconds ?? 120) * 1000,
+    )
+    const duration = Math.min(Math.max(0, now - pressedAt), limitMs)
+    const currentPhase = stateRef.current.phase
+    const recorder = detachCapture()
+
+    if (duration < DRILL_CONSTANTS.MIN_PTT_SPEAK_MS) {
+      captureGeneration.current++
+      recorder?.dispose()
+      setVoiceHint(t('voice.holdLonger'))
+      abandonVoiceTurn()
+      return
+    }
+    if (recorder === undefined) {
+      setVoiceHint(t('voice.captureFailed'))
+      abandonVoiceTurn()
+      return
+    }
+    if (currentPhase === 'waiting') {
+      dispatch({
+        type: 'START_SPEAKING',
+        waitTimeMs: Math.max(0, pressedAt - waitStartedAt.current),
+        startedAt: pressedAt,
+        inputMode: 'voice',
+      })
+    }
+    void (async () => {
+      try {
+        const audio = await recorder.stop(activeVoice.current?.maxDurationSeconds)
+        if (!aliveRef.current || stateRef.current.phase !== 'speaking') return
+        dispatch({ type: 'END_SPEAKING', speakingTimeMs: duration, audio })
+        await runTranscription(audio)
+      } catch {
+        setVoiceHint(t('voice.captureFailed'))
+        abandonVoiceTurn()
+      }
+    })()
+  }
+  finishVoiceRef.current = finishPushToTalk
+
+  const cancelTranscription = (): void => {
+    transcribeGeneration.current++
+    transcribeAbort.current?.abort()
+    transcribeAbort.current = undefined
+    dispatch({ type: 'CANCEL_TRANSCRIBING' })
+  }
+
+  const retryTranscription = (): void => {
+    const audio = stateRef.current.audio
+    if (audio === undefined) return
+    dispatch({ type: 'RETRY_TRANSCRIPTION' })
+    // The clicked button unmounts with the phase change; keep the container
+    // focused so Esc still reaches the drill shortcuts during the retry.
+    containerRef.current?.focus({ preventScroll: true })
+    void runTranscription(audio)
+  }
+
+  const rerecord = (): void => {
+    dispatch({ type: 'RERECORD' })
+    containerRef.current?.focus({ preventScroll: true })
+  }
+
+  /** Release every capture/transcription resource without dispatching after unmount. */
+  const releaseVoice = (): void => {
+    captureGeneration.current++
+    clearPttTimer()
+    pttActive.current = false
+    detachCapture()?.dispose()
+    transcribeGeneration.current++
+    transcribeAbort.current?.abort()
+    transcribeAbort.current = undefined
+  }
+
+  const abortActiveVoice = (): void => {
+    const phase = stateRef.current.phase
+    releaseVoice()
+    if (phase === 'speaking') {
+      setVoiceHint(t('voice.cancelled'))
+      dispatch({ type: 'ABORT_VOICE', returnTo: 'waiting' })
+      return
+    }
+    if (phase === 'transcribing') {
+      setVoiceHint(t('voice.cancelled'))
+      dispatch({ type: 'ABORT_VOICE', returnTo: 'editing' })
+    }
+  }
+
   useEffect(() => {
     comprehensionStartedAt.current = Date.now()
     containerRef.current?.focus({ preventScroll: true })
   }, [])
+
+  useEffect(() => {
+    aliveRef.current = true
+    const onBlur = (): void => { abortActiveVoice() }
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') abortActiveVoice()
+    }
+    window.addEventListener('blur', onBlur)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      aliveRef.current = false
+      window.removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onVisibility)
+      releaseVoice()
+    }
+    // The handler reads only refs and stable dispatcher/t, so one registration
+    // covers the workspace lifetime.
+  }, [])
+
+  useEffect(() => {
+    if (!recording) {
+      setWaveLevel(0)
+      return
+    }
+    const timer = window.setInterval(() => {
+      setWaveLevel(waveLevelOf(captureRef.current?.amplitude() ?? 0))
+    }, WAVE_INTERVAL_MS)
+    return () => { window.clearInterval(timer) }
+  }, [recording])
 
   useEffect(() => {
     if (state.phase !== 'revealing') return
@@ -92,23 +372,36 @@ export function DrillWorkspace({
 
   useEffect(() => {
     if (state.phase !== 'speaking') return
-    speakingStartedAt.current = Date.now()
+    const started = state.speakingStartedAt === 0 ? Date.now() : state.speakingStartedAt
+    speakingStartedAt.current = started
+    const limitMs = Math.min(
+      DRILL_CONSTANTS.MAX_SPEAKING_MS,
+      (voice?.maxDurationSeconds ?? 120) * 1000,
+    )
     const timer = window.setInterval(() => {
-      const elapsed = Math.max(0, Date.now() - speakingStartedAt.current)
-      if (elapsed >= DRILL_CONSTANTS.MAX_SPEAKING_MS) {
+      const elapsed = Math.max(0, Date.now() - started)
+      if (elapsed >= limitMs) {
         window.clearInterval(timer)
+        if (state.inputMode === 'voice') {
+          finishVoiceRef.current()
+          return
+        }
         dispatch({ type: 'TICK_SPEAKING', speakingTimeMs: DRILL_CONSTANTS.MAX_SPEAKING_MS })
         return
       }
       dispatch({ type: 'TICK_SPEAKING', speakingTimeMs: elapsed })
     }, 100)
     return () => { window.clearInterval(timer) }
-  }, [state.phase])
+  }, [state.phase, state.speakingStartedAt, state.inputMode, voice?.maxDurationSeconds])
 
   useEffect(() => {
-    if (state.phase !== 'speaking') return
-    responseRef.current?.focus({ preventScroll: true })
-  }, [state.phase])
+    if (state.phase === 'speaking' && state.inputMode === 'text') {
+      responseRef.current?.focus({ preventScroll: true })
+    } else if (state.phase === 'editing') {
+      // Editing starts unfocused so a single Space submits the transcript.
+      containerRef.current?.focus({ preventScroll: true })
+    }
+  }, [state.phase, state.inputMode])
 
   useEffect(() => {
     if (state.submission === undefined) return
@@ -172,27 +465,52 @@ export function DrillWorkspace({
   }
 
   const startSpeaking = (): void => {
-    dispatch({ type: 'START_SPEAKING', waitTimeMs: Math.max(0, Date.now() - waitStartedAt.current) })
+    const now = Date.now()
+    dispatch({
+      type: 'START_SPEAKING',
+      waitTimeMs: Math.max(0, now - waitStartedAt.current),
+      startedAt: now,
+      inputMode: 'text',
+    })
   }
 
   const interruptReveal = (): void => {
-    dispatch({ type: 'INTERRUPT_REVEAL', now: Date.now() })
+    const now = Date.now()
+    dispatch({ type: 'INTERRUPT_REVEAL', now, startedAt: now, inputMode: 'text' })
   }
 
   const submit = (): void => {
-    if (state.phase !== 'speaking' || state.draft.trim() === '') {
-      responseRef.current?.focus({ preventScroll: true })
+    if (state.phase === 'editing' || (state.phase === 'speaking' && state.inputMode === 'text')) {
+      if (state.draft.trim() === '') {
+        responseRef.current?.focus({ preventScroll: true })
+        return
+      }
+      const speakingTimeMs = state.phase === 'editing'
+        ? state.speakingTimeMs
+        : Math.max(0, Date.now() - speakingStartedAt.current)
+      dispatch({ type: 'SUBMIT', speakingTimeMs })
       return
     }
-    dispatch({ type: 'SUBMIT', speakingTimeMs: Math.max(0, Date.now() - speakingStartedAt.current) })
+    responseRef.current?.focus({ preventScroll: true })
   }
 
   const primary = ((): { label: string; run: (() => void) | undefined } => {
     switch (state.phase) {
       case 'comprehending': return { label: t('action.finishComprehension'), run: finishComprehension }
-      case 'revealing': return { label: t('action.jumpIn'), run: interruptReveal }
-      case 'waiting': return { label: t('action.startSpeaking'), run: startSpeaking }
-      case 'speaking': return { label: t('action.submit'), run: submit }
+      case 'revealing':
+        return voiceMode
+          ? { label: t('action.holdInterrupt'), run: undefined }
+          : { label: t('action.jumpIn'), run: interruptReveal }
+      case 'waiting':
+        return voiceMode
+          ? { label: t('action.holdToSpeak'), run: undefined }
+          : { label: t('action.startSpeaking'), run: startSpeaking }
+      case 'speaking':
+        return state.inputMode === 'voice'
+          ? { label: t('action.releaseToFinish'), run: finishPushToTalk }
+          : { label: t('action.submit'), run: submit }
+      case 'transcribing': return { label: t('action.transcribing'), run: undefined }
+      case 'editing': return { label: t('action.submit'), run: submit }
       default: return { label: t('action.submitted'), run: undefined }
     }
   })()
@@ -220,6 +538,14 @@ export function DrillWorkspace({
     if (hasForegroundModal()) return
     if (event.repeat) return
 
+    if (event.key === 'Escape') {
+      if (state.phase === 'transcribing') {
+        event.preventDefault()
+        cancelTranscription()
+      }
+      return
+    }
+
     const space = event.key === ' ' || event.code === 'Space'
     if (space) {
       const target = event.target
@@ -228,6 +554,11 @@ export function DrillWorkspace({
         && target !== primaryRef.current
       if (otherControlFocused) return
       event.preventDefault()
+      if (voiceMode) {
+        if (state.phase === 'waiting' || state.phase === 'revealing') beginPushToTalk()
+        else if (state.phase === 'editing') submit()
+        return
+      }
       if (state.phase !== 'speaking') primary.run?.()
       return
     }
@@ -236,6 +567,31 @@ export function DrillWorkspace({
       event.preventDefault()
       onNavigate(event.key === 'ArrowLeft' ? -1 : 1)
     }
+  }
+
+  const handleViewKeyUp = (event: ReactKeyboardEvent<HTMLElement>): void => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key !== ' ' && event.code !== 'Space') return
+    if (pttActive.current) finishPushToTalk()
+  }
+
+  const handlePrimaryPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (!voiceMode) return
+    if (state.phase !== 'waiting' && state.phase !== 'revealing') return
+    event.preventDefault()
+    beginPushToTalk()
+  }
+
+  const handlePrimaryPointerUp = (): void => {
+    if (!pttActive.current) return
+    finishPushToTalk()
+  }
+
+  const handlePrimaryClick = (): void => {
+    // Pointer holds own the voice start/stop; a synthetic click only drives
+    // keyboard-mode actions and the editing submit.
+    if (voiceMode && (state.phase === 'waiting' || state.phase === 'revealing')) return
+    primary.run?.()
   }
 
   const handleResponseKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>): void => {
@@ -252,7 +608,10 @@ export function DrillWorkspace({
     }
   }
 
-  const timed = state.phase === 'speaking' || state.phase === 'evaluating'
+  const timed = state.phase === 'speaking'
+    || state.phase === 'transcribing'
+    || state.phase === 'editing'
+    || state.phase === 'evaluating'
   const timerValue = state.phase === 'waiting'
     ? formatWait(state.waitTimeMs)
     : timed ? formatSpeaking(state.speakingTimeMs) : '0.0s'
@@ -263,6 +622,9 @@ export function DrillWorkspace({
     ? t('timer.wait')
     : timed ? t('timer.speaking') : t('timer.idle')
   const arrowsBlocked = isArrowBlocked(state.phase)
+  const waveLive = recording && (state.phase === 'speaking' || state.phase === 'waiting' || state.phase === 'revealing')
+  const showWave = waveLive || (state.inputMode === 'voice' && state.phase === 'transcribing')
+  const primaryDisabled = state.phase === 'transcribing' || state.phase === 'evaluating'
 
   return (
     <section
@@ -270,25 +632,51 @@ export function DrillWorkspace({
       className={styles.drill}
       data-testid="gd-drill"
       data-phase={state.phase}
+      data-input={state.inputMode}
       aria-label={detail.scenario.title}
       tabIndex={0}
       onKeyDown={handleViewKeyDown}
+      onKeyUp={handleViewKeyUp}
     >
       <header className={styles.timerBar}>
         <div className={styles.timer} data-testid="gd-timer" data-tone={tone} aria-label={timerLabel}>
           {timerValue}
         </div>
-        {timed
-          ? (
-            <span
-              className={styles.frozenWait}
-              data-testid="gd-frozen-wait"
-              data-tone={waitTone(state.waitTimeMs)}
-            >
-              {t('timer.frozenWait', { value: formatWait(state.waitTimeMs) })}
-            </span>
-          )
-          : null}
+        <div className={styles.timerAside}>
+          {showWave
+            ? (
+              <div
+                className={styles.waveform}
+                data-testid="gd-waveform"
+                data-level={waveLevel}
+                data-live={waveLive ? 'true' : 'false'}
+                aria-hidden="true"
+              >
+                {Array.from({ length: 5 }, (_value, index) => (
+                  <span
+                    key={index}
+                    className={styles.waveBar}
+                    style={{ height: `${18 + Math.max(0, waveLevel - Math.abs(2 - index) * 2) * 10}%` }}
+                  />
+                ))}
+              </div>
+            )
+            : null}
+          {voiceHint !== undefined
+            ? <span className={styles.voiceHint} data-testid="gd-voice-hint" role="status">{voiceHint}</span>
+            : null}
+          {timed
+            ? (
+              <span
+                className={styles.frozenWait}
+                data-testid="gd-frozen-wait"
+                data-tone={waitTone(state.waitTimeMs)}
+              >
+                {t('timer.frozenWait', { value: formatWait(state.waitTimeMs) })}
+              </span>
+            )
+            : null}
+        </div>
       </header>
 
       <div className={styles.scrollWrap}>
@@ -376,7 +764,7 @@ export function DrillWorkspace({
               </section>
             ) : null}
 
-            {state.phase === 'speaking'
+            {state.phase === 'speaking' && state.inputMode === 'text'
               ? (
                 <section className={styles.section}>
                   <h3 className={styles.sectionTitle}>{t('drill.response')}</h3>
@@ -390,6 +778,34 @@ export function DrillWorkspace({
                     onKeyDown={handleResponseKeyDown}
                   />
                   <p className={styles.hint}>{t('drill.submitHint')}</p>
+                </section>
+              )
+              : null}
+
+            {state.phase === 'editing'
+              ? (
+                <section className={styles.section}>
+                  <h3 className={styles.sectionTitle}>{t('drill.response')}</h3>
+                  <textarea
+                    ref={responseRef}
+                    className={styles.responseInput}
+                    data-testid="gd-transcript"
+                    aria-label={t('drill.response')}
+                    placeholder={t('drill.placeholder')}
+                    value={state.draft}
+                    onChange={(event) => { dispatch({ type: 'UPDATE_DRAFT', text: event.target.value }) }}
+                    onKeyDown={handleResponseKeyDown}
+                  />
+                  <p className={styles.hint}>{t('drill.editHint')}</p>
+                  {state.transcriptionError !== undefined
+                    ? (
+                      <p className={styles.transcriptError} data-testid="gd-transcript-error" role="alert">
+                        {state.transcriptionError === 'empty'
+                          ? t('drill.transcriptEmpty')
+                          : t('drill.transcriptFailed', { message: state.transcriptionMessage ?? '' })}
+                      </p>
+                    )
+                    : null}
                 </section>
               )
               : null}
@@ -444,6 +860,30 @@ export function DrillWorkspace({
               </button>
             )
             : null}
+          {state.phase === 'editing' && state.audio !== undefined
+            ? (
+              <button
+                type="button"
+                className={styles.auxButton}
+                data-testid="gd-retry-transcription"
+                onClick={retryTranscription}
+              >
+                {t('action.retryTranscription')}
+              </button>
+            )
+            : null}
+          {state.phase === 'editing'
+            ? (
+              <button
+                type="button"
+                className={styles.auxButton}
+                data-testid="gd-rerecord"
+                onClick={rerecord}
+              >
+                {t('action.rerecord')}
+              </button>
+            )
+            : null}
         </div>
         <button
           ref={primaryRef}
@@ -451,8 +891,11 @@ export function DrillWorkspace({
           className={styles.primaryButton}
           data-testid="gd-primary"
           data-state={state.phase}
-          disabled={state.phase === 'evaluating'}
-          onClick={() => { primary.run?.() }}
+          disabled={primaryDisabled}
+          onPointerDown={handlePrimaryPointerDown}
+          onPointerUp={handlePrimaryPointerUp}
+          onPointerCancel={handlePrimaryPointerUp}
+          onClick={handlePrimaryClick}
         >
           {primary.label}
         </button>

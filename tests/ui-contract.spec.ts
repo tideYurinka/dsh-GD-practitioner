@@ -12,10 +12,14 @@ const CLIENT_FILES = [
   'src/client/ScenarioDrillView.tsx',
   'src/client/DrillWorkspace.tsx',
   'src/client/api.ts',
+  'src/client/audio.ts',
   'src/client/drill.ts',
   'src/client/locale.ts',
+  'src/client/message.ts',
   'src/client/preferences.ts',
+  'src/client/speech.ts',
   'src/client/styles.ts',
+  'src/client/voice.tsx',
   'src/remote.ts',
 ]
 

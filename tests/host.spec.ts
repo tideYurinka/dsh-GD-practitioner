@@ -4,6 +4,7 @@
  */
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
+import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import { remoteErrorOf, remoteMethods, type TypertClientRemote } from '@deepseek-ai/dsh-typert-protocol'
 import { readFile, rm, writeFile } from 'node:fs/promises'
@@ -256,6 +257,20 @@ describe('Host deck browsing seam', () => {
     } as unknown as TypertClientRemote
     await expect(overviewMethod.invoke(client, { deckId: 'sample-deck' }, signal))
       .resolves.toMatchObject({ ok: true, value: { deck: { id: 'sample-deck' } } })
+  })
+
+  it('carries the configured speech provider preference into the browser page', async () => {
+    workspace = await createWorkspace()
+    const ctx = new Context()
+    new LocalFileSystem(ctx, { cwd: workspace.root, diffBasisMaxBytes: 10 * 1024 * 1024 })
+    new TypertRegistry(ctx)
+    apply(ctx, ConfigSchema.parse({ decksRoot: workspace.decksRoot, speechProviderId: 'sensevoice' }))
+
+    const table: IndexInjection[] = []
+    ctx.emit('webserver/index-inject', table)
+    expect(table).toEqual([
+      { kind: 'global', name: '__GD_PRACTITIONER_SPEECH_PROVIDER__', value: 'sensevoice' },
+    ])
   })
 
   it('validates configuration defaults and rejects unsupported values', () => {

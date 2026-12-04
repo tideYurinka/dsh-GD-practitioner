@@ -4,6 +4,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-fs'
+import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-typert-registry'
 import { ConfigSchema, type Config } from './config'
 import { GD_PRACTICE_HOST_CONTRIBUTION } from './host/contribution'
@@ -30,4 +31,15 @@ export function apply(ctx: Context, config: Config): void {
     'gd-practitioner: remote contract',
   )
   new GdPracticeService(ctx, config, createDeckSource(ctx.fs))
+  if (config.speechProviderId !== undefined) {
+    // The browser half cannot read its plugin-row config; carry the preference
+    // through the one supported page-injection channel.
+    ctx.on('webserver/index-inject', (table) => {
+      table.push({
+        kind: 'global',
+        name: '__GD_PRACTITIONER_SPEECH_PROVIDER__',
+        value: config.speechProviderId,
+      })
+    })
+  }
 }

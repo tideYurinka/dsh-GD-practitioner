@@ -138,6 +138,46 @@
   font-family: var(--ds-font-family-code);
 }
 
+.voiceBar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.voiceLabel {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-strong-12);
+}
+
+.voiceState {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.voiceAction {
+  padding: 4px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-button-tool-bar-fill);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xxs-12);
+  cursor: pointer;
+}
+
+.voiceAction:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.voiceAction:disabled {
+  color: var(--dsw-alias-label-dimmed);
+  cursor: default;
+}
+
 .body {
   display: grid;
   flex: 1 1 auto;
@@ -320,14 +360,44 @@
 }
 
 .frozenWait {
-  grid-column: 3;
-  justify-self: start;
-  margin-left: 14px;
   padding: 3px 8px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-sm);
   background: var(--dsw-alias-bg-layer-2);
   font: var(--dsw-font-xxs-strong-12);
+}
+
+.timerAside {
+  display: flex;
+  grid-column: 3;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.waveform {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 28px;
+  padding: 0 2px;
+}
+
+.waveBar {
+  width: 3px;
+  min-height: 3px;
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-brand-primary);
+  transition: height 80ms linear;
+}
+
+.waveform[data-live='false'] .waveBar {
+  background: var(--dsw-alias-label-dimmed);
+}
+
+.voiceHint {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
 }
 
 .scrollWrap {
@@ -560,6 +630,12 @@
   font: var(--dsw-font-xxs-12);
 }
 
+.transcriptError {
+  margin: 8px 0 0;
+  color: var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
 .section {
   margin-bottom: 18px;
 }
@@ -699,6 +775,7 @@
 }
 
 .controlBar button:focus-visible,
+.voiceAction:focus-visible,
 .deckSelect:focus-visible,
 .scenarioButton:focus-visible,
 .drawerToggle:focus-visible,

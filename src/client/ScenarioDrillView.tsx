@@ -15,9 +15,11 @@ import type {
   StageView,
 } from '../deck/view'
 import type { GdPracticeApi } from './api'
+import type { AudioCapturePort } from './audio'
 import type { DrillSubmission } from './drill'
 import { DrillWorkspace } from './DrillWorkspace'
 import { NS } from './locale'
+import { messageOf } from './message'
 import {
   REVEAL_WPM_OPTIONS,
   readRevealWpm,
@@ -25,10 +27,18 @@ import {
   writeRevealWpm,
   type RevealWpm,
 } from './preferences'
+import type { SpeechPort } from './speech'
+import { useVoiceInput, VoiceStatusBar } from './voice'
 import styles from './ScenarioDrillView.module.css'
 
 export type ScenarioDrillViewProps = PropsLocale<typeof NS> & {
   api: GdPracticeApi
+  /** DSH's official speech Remote port; absent renders pure-keyboard mode. */
+  speech?: SpeechPort
+  /** Browser microphone seam; absent renders pure-keyboard mode. */
+  audio?: AudioCapturePort
+  /** Plugin-configured provider preference; DSH's persisted selection is the fallback. */
+  preferredSpeechProviderId?: string
   /** Consumer for a finished drill response; the view itself never persists attempts. */
   onSubmitAttempt?: (submission: DrillSubmission) => void
 }
@@ -38,7 +48,14 @@ interface StageGroup {
   scenarios: ScenarioSummary[]
 }
 
-export function ScenarioDrillView({ api, t, onSubmitAttempt }: ScenarioDrillViewProps): ReactNode {
+export function ScenarioDrillView({
+  api,
+  speech,
+  audio,
+  preferredSpeechProviderId,
+  t,
+  onSubmitAttempt,
+}: ScenarioDrillViewProps): ReactNode {
   const [deckList, setDeckList] = useState<DeckList | undefined>()
   const [selectedDeckId, setSelectedDeckId] = useState<string | undefined>()
   const [overview, setOverview] = useState<DeckOverview | undefined>()
@@ -54,6 +71,7 @@ export function ScenarioDrillView({ api, t, onSubmitAttempt }: ScenarioDrillView
   const [reloading, setReloading] = useState(false)
   const [warningsOpen, setWarningsOpen] = useState(false)
   const [wpm, setWpm] = useState<RevealWpm>(() => readRevealWpm())
+  const voice = useVoiceInput({ speech, audio, preferredProviderId: preferredSpeechProviderId, t })
 
   useEffect(() => {
     let live = true
@@ -131,6 +149,10 @@ export function ScenarioDrillView({ api, t, onSubmitAttempt }: ScenarioDrillView
       })
     return () => { live = false }
   }, [api, selectedDeckId, activeScenarioId])
+
+  const cardLanguage = overview?.deck.cardLanguage
+    ?? deckList?.decks.find(deck => deck.id === selectedDeckId)?.cardLanguage
+    ?? 'en'
 
   const warnings: DeckLoadWarning[] = useMemo(
     () => [...deckList?.warnings ?? [], ...overview?.warnings ?? []],
@@ -254,6 +276,8 @@ export function ScenarioDrillView({ api, t, onSubmitAttempt }: ScenarioDrillView
         </div>
       </header>
 
+      <VoiceStatusBar controller={voice} t={t} />
+
       {warningsOpen && warnings.length > 0
         ? (
           <ul className={styles.warningList} aria-label={t('warnings.title')}>
@@ -337,11 +361,14 @@ export function ScenarioDrillView({ api, t, onSubmitAttempt }: ScenarioDrillView
                 key={`${selectedDeckId}:${detail.scenario.id}`}
                 deckId={selectedDeckId}
                 detail={detail}
+                cardLanguage={cardLanguage}
                 wpm={wpm}
                 canPrevious={activeIndex > 0}
                 canNext={activeIndex >= 0 && activeIndex < scenarioIds.length - 1}
+                voice={voice.active}
                 onSubmitAttempt={onSubmitAttempt}
                 onNavigate={selectNeighbor}
+                onVoiceFailure={voice.degrade}
                 t={t}
               />
             )
@@ -368,8 +395,4 @@ function groupScenarios(overview: DeckOverview): StageGroup[] {
   return stages
     .map(stage => ({ stage, scenarios: byStage.get(stage.id) ?? [] }))
     .filter(group => group.scenarios.length > 0)
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
