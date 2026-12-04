@@ -1,0 +1,5 @@
+# Build decisions for transitive packages: esbuild's postinstall verifies its binary;
+# koffi is an optional native dependency of a DSH dev package and this plugin never loads it.
+allowBuilds:
+  esbuild: true
+  koffi: false

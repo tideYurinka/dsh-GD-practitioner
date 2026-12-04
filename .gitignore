@@ -4,3 +4,10 @@ local-prep/
 __pycache__/
 *.py[cod]
 
+
+node_modules/
+dist/
+.pnpm-store/
+.scratch/
+coverage/
+tests/.tmp/

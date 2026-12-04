@@ -1,0 +1,7 @@
+- insert:
+    - id: gd-scenario-drill
+      name: '@local/dsh-gd-practitioner'
+      config:
+        decksRoot: local-prep
+        coachCommentLanguage: zh-en
+        defaultWpm: 150
