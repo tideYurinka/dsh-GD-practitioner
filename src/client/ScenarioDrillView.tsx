@@ -1,7 +1,7 @@
 /**
- * The Scenario Drill reading view: a fixed-height workspace above the host
- * composer with a drill-mode bar, a stage-grouped scenario list, and the
- * selected Scenario Card's reading pane.
+ * The Scenario Drill view: a fixed-height workspace above the host composer
+ * with a drill-mode bar, a stage-grouped scenario list, and the selected
+ * Scenario Card's keyboard drill loop.
  */
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -15,11 +15,22 @@ import type {
   StageView,
 } from '../deck/view'
 import type { GdPracticeApi } from './api'
+import type { DrillSubmission } from './drill'
+import { DrillWorkspace } from './DrillWorkspace'
 import { NS } from './locale'
+import {
+  REVEAL_WPM_OPTIONS,
+  readRevealWpm,
+  toRevealWpm,
+  writeRevealWpm,
+  type RevealWpm,
+} from './preferences'
 import styles from './ScenarioDrillView.module.css'
 
 export type ScenarioDrillViewProps = PropsLocale<typeof NS> & {
   api: GdPracticeApi
+  /** Consumer for a finished drill response; the view itself never persists attempts. */
+  onSubmitAttempt?: (submission: DrillSubmission) => void
 }
 
 interface StageGroup {
@@ -27,7 +38,7 @@ interface StageGroup {
   scenarios: ScenarioSummary[]
 }
 
-export function ScenarioDrillView({ api, t }: ScenarioDrillViewProps): ReactNode {
+export function ScenarioDrillView({ api, t, onSubmitAttempt }: ScenarioDrillViewProps): ReactNode {
   const [deckList, setDeckList] = useState<DeckList | undefined>()
   const [selectedDeckId, setSelectedDeckId] = useState<string | undefined>()
   const [overview, setOverview] = useState<DeckOverview | undefined>()
@@ -42,6 +53,7 @@ export function ScenarioDrillView({ api, t }: ScenarioDrillViewProps): ReactNode
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [reloading, setReloading] = useState(false)
   const [warningsOpen, setWarningsOpen] = useState(false)
+  const [wpm, setWpm] = useState<RevealWpm>(() => readRevealWpm())
 
   useEffect(() => {
     let live = true
@@ -141,6 +153,24 @@ export function ScenarioDrillView({ api, t }: ScenarioDrillViewProps): ReactNode
     setDetail(undefined)
   }
 
+  const scenarioIds = useMemo(
+    () => overview?.scenarios.map(scenario => scenario.id) ?? [],
+    [overview],
+  )
+  const activeIndex = activeScenarioId === undefined ? -1 : scenarioIds.indexOf(activeScenarioId)
+
+  const selectNeighbor = (direction: -1 | 1): void => {
+    if (activeIndex < 0) return
+    const target = scenarioIds[activeIndex + direction]
+    if (target !== undefined) selectScenario(target)
+  }
+
+  const changeWpm = (value: string): void => {
+    const next = toRevealWpm(value)
+    setWpm(next)
+    writeRevealWpm(next)
+  }
+
   const reload = async (): Promise<void> => {
     setReloading(true)
     setListError(undefined)
@@ -202,6 +232,17 @@ export function ScenarioDrillView({ api, t }: ScenarioDrillViewProps): ReactNode
               </button>
             )
             : null}
+          <label className={styles.deckLabel} htmlFor="gd-reveal-wpm">{t('wpm.label')}</label>
+          <select
+            id="gd-reveal-wpm"
+            className={styles.deckSelect}
+            value={wpm}
+            onChange={(event) => { changeWpm(event.target.value) }}
+          >
+            {REVEAL_WPM_OPTIONS.map(option => (
+              <option key={option} value={option}>{t('wpm.option', { value: option })}</option>
+            ))}
+          </select>
           <button
             type="button"
             className={styles.reloadButton}
@@ -290,91 +331,24 @@ export function ScenarioDrillView({ api, t }: ScenarioDrillViewProps): ReactNode
           {detailError !== undefined
             ? <p className={styles.errorBox} role="alert">{detailError}</p>
             : null}
-          {detail !== undefined ? <ScenarioReadingPane detail={detail} t={t} /> : null}
+          {detail !== undefined && selectedDeckId !== undefined
+            ? (
+              <DrillWorkspace
+                key={`${selectedDeckId}:${detail.scenario.id}`}
+                deckId={selectedDeckId}
+                detail={detail}
+                wpm={wpm}
+                canPrevious={activeIndex > 0}
+                canNext={activeIndex >= 0 && activeIndex < scenarioIds.length - 1}
+                onSubmitAttempt={onSubmitAttempt}
+                onNavigate={selectNeighbor}
+                t={t}
+              />
+            )
+            : null}
         </div>
       </div>
     </section>
-  )
-}
-
-interface ScenarioReadingPaneProps {
-  detail: ScenarioDetail
-  t: PropsLocale<typeof NS>['t']
-}
-
-function ScenarioReadingPane({ detail, t }: ScenarioReadingPaneProps): ReactNode {
-  return (
-    <article className={styles.reading} aria-label={detail.scenario.title}>
-      <header className={styles.readingHeader}>
-        <h2 className={styles.readingTitle}>{detail.scenario.title}</h2>
-        <p className={styles.readingMeta}>
-          <span>{t('detail.stage')}: {detail.stageLabel}</span>
-          <span>{t('detail.likelihood', { value: detail.scenario.likelihood })}</span>
-        </p>
-      </header>
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.background')}</h3>
-        <p className={styles.paragraph}>{detail.background}</p>
-      </section>
-
-      {detail.priorTurns.length > 0
-        ? (
-          <section className={styles.section}>
-            <h3 className={styles.sectionTitle}>{t('detail.priorTurns')}</h3>
-            <ul className={styles.turnList}>
-              {detail.priorTurns.map((turn, index) => (
-                <li key={`${turn.speaker}:${index}`} className={styles.turn}>
-                  <span className={styles.speaker}>{turn.speaker}</span>
-                  <span className={styles.turnText}>{turn.text}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )
-        : null}
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.latestTurn')}</h3>
-        <p className={styles.latestTurn}>
-          <span className={styles.speaker}>{detail.latestTurn.speaker}</span>
-          <span>{detail.latestTurn.text}</span>
-        </p>
-      </section>
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.speakingCards')}</h3>
-        <ul className={styles.cardList}>
-          {detail.speakingCards.map(card => (
-            <li key={card.id} className={styles.card}>
-              <div className={styles.cardHeader}>
-                <code className={styles.moveType}>{card.moveType}</code>
-                <span className={styles.tags}>
-                  {card.sources.map(source => (
-                    <span key={source.id} className={styles.tag} title={source.label}>{`[${source.tag}]`}</span>
-                  ))}
-                </span>
-                {card.a4Included
-                  ? <span className={styles.a4Badge} title={detail.a4Title}>{t('detail.a4')}</span>
-                  : null}
-              </div>
-              <p className={styles.whenToUse}>{card.whenToUse}</p>
-              <ul className={styles.outline}>
-                {card.examOutline.map((bullet, index) => <li key={`${card.id}:${index}`}>{bullet}</li>)}
-              </ul>
-              <div className={styles.practiceScript}>
-                <span className={styles.scriptLabel}>
-                  {t('detail.practiceScript')}
-                  {' · '}
-                  {t('detail.seconds', { seconds: card.practiceScript.estimatedSeconds })}
-                </span>
-                <p className={styles.paragraph}>{card.practiceScript.text}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </article>
   )
 }
 

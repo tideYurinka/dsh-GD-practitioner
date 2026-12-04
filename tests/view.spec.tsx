@@ -3,7 +3,7 @@
  * Client seam: `<ScenarioDrillView />` driven by the real synthetic deck files
  * through the same projections the Host serves, with no browser Remote carrier.
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import { cp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -15,7 +15,10 @@ import type { GdPracticeApi } from '../src/client/api'
 import { fileBackedApi, remoteBackedApi } from './helpers/fixture'
 import { createWorkspace, type TestWorkspace } from './helpers/workspace'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 function translator(dictionary: Record<ViewKey, string>): PropsLocale<typeof NS>['t'] {
   return (key, params) => (dictionary[key as ViewKey] ?? key).replace(/\{(\w+)\}/g, (_match, name: string) =>
@@ -41,28 +44,42 @@ describe('Scenario Drill browse view', () => {
     return { api: backing, mountCount: remote.mountCount }
   }
 
-  it('renders the drill workspace and the sample deck reading pane', async () => {
+  it('renders the drill workspace and reveals the card content through the drill loop', async () => {
     const { mountCount } = await mountView()
 
     expect(screen.getByRole('button', { name: 'Scenario Drill' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Mock Discussion' })).toBeDisabled()
     await waitFor(() => { expect(screen.getByLabelText('Scenario Deck')).toHaveValue('sample-deck') })
+    await screen.findByRole('heading', {
+      level: 2,
+      name: 'Opening summary on bus fleet turnaround bottlenecks',
+    })
+    vi.useFakeTimers()
 
-    expect(await screen.findByRole('heading', { level: 3, name: 'Stage 1: Critical Text Evaluation' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 3, name: 'Stage 1: Critical Text Evaluation' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 3, name: 'Stage 2: Applied Extension' })).toBeInTheDocument()
     expect(screen.getByRole('heading', {
       level: 2,
       name: 'Opening summary on bus fleet turnaround bottlenecks',
     })).toBeInTheDocument()
     expect(screen.getByText(/Stage 1 has just begun/)).toBeInTheDocument()
+    expect(screen.queryByText(/main operational trade-off/)).not.toBeInTheDocument()
+    expect(screen.queryByText('open_summary')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('gd-primary'))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip reveal' }))
     expect(screen.getByText(/main operational trade-off/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speaking Cards (2)' }))
     expect(screen.getByText('open_summary')).toBeInTheDocument()
     expect(screen.getByText('@ Stage 1 start -> [+] Frame core trade-off & invite peer metric')).toBeInTheDocument()
     expect(screen.getAllByText('[M]')).not.toHaveLength(0)
     expect(screen.getAllByText('[A]')).not.toHaveLength(0)
     expect(screen.getByText('[M] Core tension: bus turnaround speed vs depot grid upgrades')).toBeInTheDocument()
-    expect(screen.getByText(/To kick off Stage 1, the main reading centers on a clear operational trade-off/)).toBeInTheDocument()
     expect(screen.getAllByText('On A4 sheet')).toHaveLength(1)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show practice script' })[0] as HTMLElement)
+    expect(screen.getByText(/To kick off Stage 1, the main reading centers on a clear operational trade-off/)).toBeInTheDocument()
     expect(screen.getAllByText(/Practice script/).some(element => element.textContent === 'Practice script · 38s')).toBe(true)
     expect(mountCount()).toBe(1)
   })
@@ -78,11 +95,20 @@ describe('Scenario Drill browse view', () => {
       name: 'Challenging an overstated fast-charging efficiency claim',
     })).toBeInTheDocument()
     expect(screen.getByText('Peer A')).toBeInTheDocument()
-    expect(screen.getByText('Peer B')).toBeInTheDocument()
+    expect(screen.queryByText(/Peer B/)).not.toBeInTheDocument()
+
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByTestId('gd-primary'))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip reveal' }))
+    expect(screen.getByText(/Peer B/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speaking Cards (2)' }))
     expect(screen.getByText('challenge_politely')).toBeInTheDocument()
     expect(screen.getByText('bridge_perspective')).toBeInTheDocument()
     for (const tag of ['[M]', '[A]', '[B]', '[1]']) expect(screen.getAllByText(tag).length).toBeGreaterThan(0)
     expect(screen.getAllByText('On A4 sheet')).toHaveLength(2)
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show practice script' })[0] as HTMLElement)
     expect(screen.getByText(/eight-minute swap/)).toBeInTheDocument()
   })
 
@@ -152,6 +178,11 @@ describe('Scenario Drill browse view', () => {
       level: 2,
       name: 'Opening summary on bus fleet turnaround bottlenecks',
     })).toBeInTheDocument()
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByTestId('gd-primary'))
+    fireEvent.click(screen.getByRole('button', { name: 'Skip reveal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Speaking Cards (2)' }))
+    expect(screen.getByText('open_summary')).toBeInTheDocument()
     expect(screen.queryAllByText('On A4 sheet')).toHaveLength(0)
   })
 

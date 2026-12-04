@@ -10,8 +10,11 @@ import { REPO_ROOT } from './helpers/workspace'
 const CLIENT_FILES = [
   'src/client/index.tsx',
   'src/client/ScenarioDrillView.tsx',
+  'src/client/DrillWorkspace.tsx',
   'src/client/api.ts',
+  'src/client/drill.ts',
   'src/client/locale.ts',
+  'src/client/preferences.ts',
   'src/client/styles.ts',
   'src/remote.ts',
 ]
