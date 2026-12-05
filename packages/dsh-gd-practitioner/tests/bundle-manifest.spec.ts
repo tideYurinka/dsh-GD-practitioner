@@ -78,26 +78,37 @@ describe('bundle manifest', () => {
 })
 
 describe('view styling', () => {
-  it('derives every style from host design tokens and carries no literal color', async () => {
-    const css = await readFile(join(packageRoot, 'src/client/ScenarioDrillView.module.css'), 'utf8')
+  const VIEW_CSS = 'src/client/ScenarioDrillView.module.css'
+  const DRILL_CSS = 'src/client/drill/DrillWorkspace.module.css'
+  const STYLESHEETS = [VIEW_CSS, DRILL_CSS]
 
-    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/iu)
-    expect(css).not.toMatch(/\brgba?\(|\bhsla?\(/u)
-    const fontFamilies = [...css.matchAll(/font-family:\s*([^;]+);/gu)].map(match => match[1]?.trim() ?? '')
-    expect(fontFamilies.length).toBeGreaterThan(0)
-    expect(fontFamilies.every(value => value.startsWith('var('))).toBe(true)
-    const tokens = css.match(/var\(--(?:dsw|ds)-[a-z0-9-]+\)/gu) ?? []
-    expect(tokens.length).toBeGreaterThan(10)
-    expect(tokens.every(token => /^var\(--(?:dsw-(?:alias|radius|elevation|font)-|ds-font-family-code)/u.test(token)))
-      .toBe(true)
+  it('derives every style from host design tokens and carries no literal color', async () => {
+    for (const relative of STYLESHEETS) {
+      const css = await readFile(join(packageRoot, relative), 'utf8')
+
+      expect(css, relative).not.toMatch(/#[0-9a-f]{3,8}\b/iu)
+      expect(css, relative).not.toMatch(/\brgba?\(|\bhsla?\(/u)
+      const fontFamilies = [...css.matchAll(/font-family:\s*([^;]+);/gu)].map(match => match[1]?.trim() ?? '')
+      expect(fontFamilies.length).toBeGreaterThan(0)
+      expect(fontFamilies.every(value => value.startsWith('var('))).toBe(true)
+      const tokens = css.match(/var\(--(?:dsw|ds)-[a-z0-9-]+\)/gu) ?? []
+      expect(tokens.length).toBeGreaterThan(10)
+      expect(tokens.every(token => /^var\(--(?:dsw-(?:alias|radius|elevation|font)-|ds-font-family-code)/u.test(token)))
+        .toBe(true)
+    }
   })
 
-  it('fills the view and scrolls inside its panes instead of the page', async () => {
-    const css = await readFile(join(packageRoot, 'src/client/ScenarioDrillView.module.css'), 'utf8')
+  it('fills the view, scrolls inside the drill pane, and keeps both docks centred', async () => {
+    const viewCss = await readFile(join(packageRoot, VIEW_CSS), 'utf8')
+    const drillCss = await readFile(join(packageRoot, DRILL_CSS), 'utf8')
 
-    expect(css).toMatch(/\.workspace\s*\{[^}]*height:\s*100%/u)
-    expect(css).toMatch(/\.workspace\s*\{[^}]*min-height:\s*0/u)
-    expect(css).toMatch(/\.tree\s*\{[^}]*overflow-y:\s*auto/u)
-    expect(css).toMatch(/\.pane\s*\{[^}]*overflow-y:\s*auto/u)
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*height:\s*100%/u)
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*min-height:\s*0/u)
+    expect(viewCss).toMatch(/\.tree\s*\{[^}]*overflow-y:\s*auto/u)
+    expect(drillCss).toMatch(/\.pane\s*\{[^}]*overflow-y:\s*auto/u)
+    // Equal side columns are what keep the primary button and the timer centred.
+    expect(drillCss).toMatch(/\.dock\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/u)
+    expect(drillCss).toMatch(/\.timerBar\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/u)
+    expect(drillCss).toMatch(/\.frozenWait\s*\{[^}]*position:\s*absolute/u)
   })
 })

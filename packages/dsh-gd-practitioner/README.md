@@ -13,9 +13,19 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
   scenario becomes a per-file load warning while the valid cards stay browsable, and a missing A4
   manifest simply yields no A4 badges.
 - Shows a top control bar (active Scenario Drill, disabled Mock Discussion placeholder, deck switcher,
-  reload button, load-warning indicator), a scenario tree grouped by deck stages, and a reading pane
-  with the background, prior turns, latest turn, and each Speaking Card's move type, trigger cue,
-  source tags, A4 badge, flat Exam Outline, and Practice Script.
+  reload button, load-warning indicator), a stage-grouped scenario tree, and a three-zone drill
+  workspace: a centred monospace timer bar, an independently scrolling content pane, and a
+  fixed-height action dock whose primary button keeps one screen position in every state.
+- Runs the keyboard-mode drill loop. `comprehending` hides the latest turn and the Speaking Cards;
+  finishing comprehension streams the latest turn word by word at the persisted 120/150/180 WPM
+  with punctuation pauses; a 300 ms debounce guards the early jump-in, which freezes the revealed
+  prefix and zeroes the wait; `waiting` colour-codes the response latency (<=2 s green, 2–4 s amber,
+  >4 s red); `speaking` focuses the response box, times the answer and auto-stops at 120 s.
+  `Enter` submits, `Shift+Enter` inserts a newline, `Esc` blurs, and `ArrowLeft`/`ArrowRight`
+  navigate the tree except while an attempt is in flight.
+- Reveals Speaking Cards in two progressive levels inside the scrolling pane (Level 1: move type,
+  trigger cue, source tags with external citation lookup, A4 badge, Exam Outline; Level 2: Practice
+  Script and estimated duration) without ever pausing the clocks or moving the dock.
 - Styles everything from `--dsw-*` design tokens, so light and dark follow DSH, and speaks both
   English and Chinese through the client locale service.
 

@@ -38,6 +38,10 @@ export interface SourceEntryView {
   tag: string
   kind: SourceKind
   label: string
+  /** How the source is named aloud; the deck schema requires it for external references. */
+  spokenCitation?: string
+  /** Compact A4-sheet legend; the deck schema requires it for external references. */
+  a4Legend?: string
 }
 
 /** A deck stage the scenario tree groups by. */

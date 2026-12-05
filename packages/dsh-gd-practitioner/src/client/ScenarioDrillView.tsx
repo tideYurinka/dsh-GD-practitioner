@@ -1,20 +1,28 @@
 /**
  * Scenario Drill workspace: a mode switcher, deck switcher, reload control, and
- * a stage-grouped scenario tree beside one scenario's reading pane. Layout fills
- * the conversation view it is registered into, so the host composer stays below
- * it and only the panes scroll.
+ * a stage-grouped scenario tree beside one scenario's drill workspace. Layout
+ * fills the conversation view it is registered into, so the host composer stays
+ * below it and only the panes scroll.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { DeckCatalog, DeckSummary, ScenarioDetail } from '../shared/contract.js'
+import type { DrillSubmission, DrillWpm } from './drill/machine.js'
+import { toDrillWpm } from './drill/machine.js'
+import { DrillWorkspace } from './drill/DrillWorkspace.js'
 import styles from './ScenarioDrillView.module.css'
 import type { DrillTranslate, GdPracticePort } from './remote-port.js'
 
-/** Props of the view; the slot registration and tests supply both. */
+/** LocalStorage key holding the reader's chosen reveal pace. */
+const WPM_STORAGE_KEY = 'gd-practitioner.wpm'
+
+/** Props of the view; the slot registration and tests supply them. */
 export interface ScenarioDrillViewProps {
   t: DrillTranslate
   /** Deck operations; absent when the Host namespace is not mounted in this window. */
   port: GdPracticePort | undefined
+  /** Receives one finished keyboard turn; the Host persistence port is wired later. */
+  onSubmit?: (submission: DrillSubmission) => void
 }
 
 interface DetailState {
@@ -23,95 +31,27 @@ interface DetailState {
   error: string | null
 }
 
-/** One scenario's reading pane: background, turns, and its Speaking Cards. */
-function ScenarioPane({ detail, stageLabel, t }: {
-  detail: ScenarioDetail
-  stageLabel: string | undefined
-  t: DrillTranslate
-}) {
-  return (
-    <article className={styles.detail} data-testid="gd-detail">
-      <header className={styles.detailHeader}>
-        <h2 className={styles.detailTitle}>{detail.title}</h2>
-        <p className={styles.detailMeta}>
-          {stageLabel === undefined ? null : <span>{t('detail.stage')}: {stageLabel}</span>}
-        </p>
-      </header>
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.background')}</h3>
-        <p className={styles.paragraph}>{detail.background}</p>
-      </section>
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.priorTurns')}</h3>
-        {detail.priorTurns.length === 0
-          ? <p className={styles.muted}>{t('detail.noPriorTurns')}</p>
-          : (
-            <ul className={styles.turns}>
-              {detail.priorTurns.map((turn, index) => (
-                <li key={`${turn.speaker}-${String(index)}`} className={styles.turn}>
-                  <span className={styles.speaker}>{turn.speaker}</span>
-                  <span className={styles.turnText}>{turn.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-      </section>
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.latestTurn')}</h3>
-        <div className={styles.latestTurn}>
-          <span className={styles.speaker}>{detail.latestTurn.speaker}</span>
-          <p className={styles.turnText}>{detail.latestTurn.text}</p>
-        </div>
-      </section>
-
-      <section className={styles.section}>
-        <h3 className={styles.sectionTitle}>{t('detail.speakingCards')}</h3>
-        <ul className={styles.cards}>
-          {detail.speakingCards.map(card => (
-            <li key={card.id} className={styles.card} data-testid="gd-speaking-card">
-              <header className={styles.cardHeader}>
-                <span className={styles.moveType}>{card.moveType}</span>
-                <ul className={styles.tags}>
-                  {card.sourceRefs.map(ref => (
-                    <li key={ref.id} className={styles.tag} title={ref.label}>{`[${ref.tag}]`}</li>
-                  ))}
-                </ul>
-                {card.includedInA4
-                  ? <span className={styles.a4Badge} data-testid="gd-a4-badge">{t('detail.a4')}</span>
-                  : null}
-              </header>
-              <p className={styles.whenToUse}>{card.whenToUse}</p>
-              <h4 className={styles.cardSubtitle}>{t('detail.outline')}</h4>
-              <ul className={styles.outline}>
-                {card.examOutline.map((line, index) => (
-                  <li key={`${card.id}-${String(index)}`}>{line}</li>
-                ))}
-              </ul>
-              <h4 className={styles.cardSubtitle}>{t('detail.practiceScript')}</h4>
-              <p className={styles.paragraph}>{card.practiceScript.text}</p>
-              <p className={styles.muted}>{t('detail.seconds', { seconds: card.practiceScript.estimatedSeconds })}</p>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </article>
-  )
+/** Reading pace persisted in this browser; a blocked or empty store falls back. */
+function readStoredWpm(): DrillWpm {
+  try {
+    return toDrillWpm(window.localStorage.getItem(WPM_STORAGE_KEY))
+  } catch {
+    return toDrillWpm(undefined)
+  }
 }
 
 /**
  * Render the Scenario Drill workspace.
- * @param props - translate seat and the deck operations port.
+ * @param props - translate seat, the deck operations port, and the submission port.
  */
-export function ScenarioDrillView({ t, port }: ScenarioDrillViewProps) {
+export function ScenarioDrillView({ t, port, onSubmit }: ScenarioDrillViewProps) {
   const [catalog, setCatalog] = useState<DeckCatalog | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [deckId, setDeckId] = useState<string | null>(null)
   const [scenarioId, setScenarioId] = useState<string | null>(null)
   const [pane, setPane] = useState<DetailState>({ scenarioId: null, detail: null, error: null })
+  const [wpm, setWpm] = useState<DrillWpm>(readStoredWpm)
 
   const loadCatalog = useCallback(async (reload: boolean): Promise<void> => {
     if (port === undefined) return
@@ -159,6 +99,36 @@ export function ScenarioDrillView({ t, port }: ScenarioDrillViewProps) {
     })()
     return () => { cancelled = true }
   }, [port, activeDeck, activeScenarioId])
+
+  /** The tree's stage groups; navigation follows their concatenation. */
+  const stageGroups = useMemo(() => {
+    if (activeDeck === null) return []
+    return activeDeck.stages
+      .map(stage => ({
+        stage,
+        scenarios: activeDeck.scenarios.filter(scenario => scenario.stage === stage.id),
+      }))
+      .filter(group => group.scenarios.length > 0)
+  }, [activeDeck])
+
+  const orderedScenarios = useMemo(() => stageGroups.flatMap(group => group.scenarios), [stageGroups])
+
+  const changeWpm = useCallback((next: DrillWpm) => {
+    setWpm(next)
+    try {
+      window.localStorage.setItem(WPM_STORAGE_KEY, String(next))
+    } catch {
+      // A blocked storage area only costs the persisted preference, never the drill.
+    }
+  }, [])
+
+  const navigate = useCallback((direction: -1 | 1) => {
+    setScenarioId(current => {
+      if (current === null) return current
+      const index = orderedScenarios.findIndex(scenario => scenario.id === current)
+      return orderedScenarios[index + direction]?.id ?? current
+    })
+  }, [orderedScenarios])
 
   const warnings = catalog?.warnings ?? []
   const stageOf = (stageId: string): string | undefined =>
@@ -214,30 +184,25 @@ export function ScenarioDrillView({ t, port }: ScenarioDrillViewProps) {
         <nav className={styles.tree} aria-label={t('tree.label')} data-testid="gd-tree">
           {activeDeck === null
             ? <p className={styles.muted}>{listError === null ? t('state.loading') : t('state.listFailed', { message: listError })}</p>
-            : activeDeck.stages.map(stage => {
-              const scenarios = activeDeck.scenarios.filter(scenario => scenario.stage === stage.id)
-              if (scenarios.length === 0) return null
-              return (
-                <section key={stage.id} className={styles.stage}>
-                  <h3 className={styles.stageTitle}>{stage.label}</h3>
-                  <ul className={styles.scenarioList}>
-                    {scenarios.map(scenario => (
-                      <li key={scenario.id}>
-                        <button
-                          type="button"
-                          className={styles.scenarioRow}
-                          aria-current={scenario.id === activeScenarioId ? 'true' : undefined}
-                          onClick={() => { setScenarioId(scenario.id) }}
-                        >
-                          <span className={styles.scenarioTitle}>{scenario.title}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )
-            })}
-
+            : stageGroups.map(({ stage, scenarios }) => (
+              <section key={stage.id} className={styles.stage}>
+                <h3 className={styles.stageTitle}>{stage.label}</h3>
+                <ul className={styles.scenarioList}>
+                  {scenarios.map(scenario => (
+                    <li key={scenario.id}>
+                      <button
+                        type="button"
+                        className={styles.scenarioRow}
+                        aria-current={scenario.id === activeScenarioId ? 'true' : undefined}
+                        onClick={() => { setScenarioId(scenario.id) }}
+                      >
+                        <span className={styles.scenarioTitle}>{scenario.title}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
           {activeDeck !== null && activeDeck.scenarios.length === 0
             ? <p className={styles.muted}>{t('tree.empty')}</p>
             : null}
@@ -269,7 +234,18 @@ export function ScenarioDrillView({ t, port }: ScenarioDrillViewProps) {
                 ? <p className={styles.muted}>{t('state.loadingScenario')}</p>
                 : pane.detail === null
                   ? <p className={styles.muted}>{t('detail.empty')}</p>
-                  : <ScenarioPane detail={pane.detail} stageLabel={stageOf(pane.detail.stage)} t={t} />}
+                  : (
+                    <DrillWorkspace
+                      key={pane.detail.id}
+                      detail={pane.detail}
+                      stageLabel={stageOf(pane.detail.stage)}
+                      wpm={wpm}
+                      t={t}
+                      onWpmChange={changeWpm}
+                      onSubmit={onSubmit}
+                      onNavigate={navigate}
+                    />
+                  )}
         </div>
       </div>
     </section>

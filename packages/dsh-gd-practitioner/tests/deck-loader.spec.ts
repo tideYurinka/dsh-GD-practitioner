@@ -82,6 +82,9 @@ describe('Scenario Deck loading', () => {
     expect(counter?.sourceRefs.map(ref => ref.tag)).toEqual(['A', 'B', '1'])
     expect(counter?.sourceRefs.map(ref => ref.id)).toEqual(['src-a', 'src-b', 'ext-1'])
     expect(counter?.sourceRefs[2]?.label).toBe('Synthetic Municipal Fleet Reliability Benchmark 2024')
+    expect(counter?.sourceRefs[2]?.spokenCitation).toBe('the 2024 municipal fleet reliability benchmark')
+    expect(counter?.sourceRefs[2]?.a4Legend).toContain('8 min swap vs 42 min fast-charge turnaround')
+    expect(counter?.sourceRefs[0]?.a4Legend).toBeUndefined()
     expect(counter?.includedInA4).toBe(true)
     expect(challenge.speakingCards[1]?.includedInA4).toBe(true)
 

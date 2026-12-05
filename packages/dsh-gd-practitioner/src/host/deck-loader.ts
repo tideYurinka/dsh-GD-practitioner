@@ -91,7 +91,14 @@ function resolveSourceRefs(deck: ScenarioDeck, ids: readonly string[]): SourceEn
   for (const id of ids) {
     const entry = deck.sourceCatalog.find(source => source.id === id)
     if (entry === undefined) continue
-    resolved.push({ id: entry.id, tag: entry.tag, kind: entry.kind, label: entry.label })
+    resolved.push({
+      id: entry.id,
+      tag: entry.tag,
+      kind: entry.kind,
+      label: entry.label,
+      ...(entry.spokenCitation === undefined ? {} : { spokenCitation: entry.spokenCitation }),
+      ...(entry.a4Legend === undefined ? {} : { a4Legend: entry.a4Legend }),
+    })
   }
   return resolved
 }
