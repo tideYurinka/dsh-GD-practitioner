@@ -3,6 +3,8 @@
 
 .tree {
   box-sizing: border-box;
+  height: 100%;
+  min-width: 0;
   min-height: 0;
   padding: 12px 8px 16px;
   overflow-y: auto;

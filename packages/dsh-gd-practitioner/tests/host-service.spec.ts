@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { Context } from '@deepseek-ai/cordis'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
@@ -134,6 +136,61 @@ describe('Scenario Drill host service', () => {
     const catalog = await absent.listDecks()
     expect(catalog.decks).toEqual([])
     expect(catalog.warnings).toEqual([])
+  })
+
+  it('resolves a relative decks root from the calling Session workspace', async () => {
+    const hostBase = await mkdtemp(join(tmpdir(), 'gd-host-cwd-'))
+    try {
+      ctx = new Context()
+      ctx.provide('fs', testFileSystem(hostBase))
+      ctx.provide('sessions', {
+        get: (id: string) => id === 'outer-session' ? { header: { cwd: workspace.base } } : undefined,
+      } as never)
+      await ctx.plugin(GdPracticeService, {
+        decksRoot: 'local-prep',
+        defaultWpm: 150,
+        store: await AttemptStore.open(memoryFacility()),
+        coach: { commentLanguage: 'en' },
+      })
+      const scoped = ctx.get('gdPractice') as GdPracticeService
+
+      // Without a Session the Host working directory anchors the relative root,
+      // and it holds no decks here.
+      const fallback = await scoped.listDecks()
+      expect(fallback.decksRoot).toBe(join(hostBase, 'local-prep'))
+      expect(fallback.decks).toEqual([])
+
+      const catalog = await scoped.listDecks('outer-session')
+      expect(catalog.decksRoot).toBe(workspace.root)
+      expect(catalog.decks[0]?.id).toBe('sample-deck')
+
+      // An id this Host holds no live Session for is the same as no Session.
+      expect((await scoped.listDecks('missing-session')).decks).toEqual([])
+    } finally {
+      await rm(hostBase, { recursive: true, force: true })
+    }
+  })
+
+  it('uses an absolute decks root as written, whatever the Session workspace is', async () => {
+    const sessionBase = await mkdtemp(join(tmpdir(), 'gd-session-cwd-'))
+    try {
+      ctx = new Context()
+      ctx.provide('fs', testFileSystem(sessionBase))
+      ctx.provide('sessions', { get: () => ({ header: { cwd: sessionBase } }) } as never)
+      await ctx.plugin(GdPracticeService, {
+        decksRoot: workspace.root,
+        defaultWpm: 150,
+        store: await AttemptStore.open(memoryFacility()),
+        coach: { commentLanguage: 'en' },
+      })
+      const absolute = ctx.get('gdPractice') as GdPracticeService
+
+      const catalog = await absolute.listDecks('outer-session')
+      expect(catalog.decksRoot).toBe(workspace.root)
+      expect(catalog.decks[0]?.id).toBe('sample-deck')
+    } finally {
+      await rm(sessionBase, { recursive: true, force: true })
+    }
   })
 })
 

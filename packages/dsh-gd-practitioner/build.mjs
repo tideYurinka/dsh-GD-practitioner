@@ -11,12 +11,12 @@
  * build instead of shipping.
  */
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { build } from 'esbuild'
-import { transform } from 'lightningcss'
 
+import { compileCssModule } from './tools/css-modules.ts'
 import { transpileTypeScript, usesStandardDecorators } from './tools/ts-decorators.ts'
 
 const packageRoot = dirname(fileURLToPath(import.meta.url))
@@ -45,16 +45,9 @@ const cssModules = {
   name: 'gd-css-modules',
   setup(context) {
     context.onLoad({ filter: /\.module\.css$/ }, async args => {
-      const source = await readFile(args.path, 'utf8')
-      const styled = transform({
-        filename: args.path,
-        code: Buffer.from(source),
-        cssModules: { pattern: '[hash]_[local]' },
-        minify: true,
-      })
-      const tagId = relative(packageRoot, args.path).split('\\').join('/')
+      const { css, exports, tagId } = await compileCssModule(args.path, packageRoot)
       const contents = [
-        `const css = ${JSON.stringify(styled.code.toString())};`,
+        `const css = ${JSON.stringify(css)};`,
         `const tagId = ${JSON.stringify(tagId)};`,
         "if (typeof document !== 'undefined' && document.querySelector('style[data-plugin-css=\"' + tagId + '\"]') === null) {",
         "  const tag = document.createElement('style');",
@@ -63,7 +56,7 @@ const cssModules = {
         '  tag.textContent = css;',
         '  document.head.appendChild(tag);',
         '}',
-        `export default ${JSON.stringify(styled.exports ?? {})};`,
+        `export default ${JSON.stringify(exports)};`,
       ].join('\n')
       return { contents, loader: 'js' }
     })
@@ -98,6 +91,9 @@ function verifyClientBundle(code) {
   assert(!code.includes('@deepseek-ai/dsh-client-ui-primitives'), 'client bundle must not pull UI primitives')
   assert(code.includes('require("react/jsx-runtime")'), 'client bundle must externalize the JSX runtime')
   assert(code.includes('require("react")'), 'client bundle must externalize React')
+  // A CSS Module export must be a class-name string; a raw lightningcss record
+  // would render `class="[object Object]"` and remove every rule from the page.
+  assert(!code.includes('"isReferenced"'), 'CSS module exports must be class-name strings')
 
   let descriptor
   const fakeWindow = { __ModuleLoader__: { load: value => { descriptor = value } } }

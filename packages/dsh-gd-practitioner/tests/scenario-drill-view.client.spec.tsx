@@ -105,6 +105,9 @@ interface FixturePort extends GdPracticePort {
   reloads: number
   submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string | undefined }>
   retries: string[]
+  /** Session ids the view anchored deck reads to. */
+  listSessionIds: string[]
+  detailSessionIds: Array<[string, string, string | undefined]>
 }
 
 function fixturePort(
@@ -117,12 +120,20 @@ function fixturePort(
     reloads: 0,
     submissions: [],
     retries: [],
-    listDecks: () => ok(catalog),
+    listSessionIds: [],
+    detailSessionIds: [],
+    listDecks: (sessionId) => {
+      port.listSessionIds.push(sessionId ?? '')
+      return ok(catalog)
+    },
     reloadDecks: () => {
       port.reloads += 1
       return ok(catalog)
     },
-    getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
+    getScenarioDetail: (deckId, scenarioId, sessionId) => {
+      port.detailSessionIds.push([deckId, scenarioId, sessionId])
+      return ok(details.get(`${deckId}/${scenarioId}`) ?? null)
+    },
     getPreferences: () => ok({ speechProviderId: null, defaultWpm: options.defaultWpm ?? 150 }),
     submitDrillAttempt: (deckId, submission, parentSessionId) => {
       port.submissions.push({ deckId, submission, parentSessionId })
@@ -235,6 +246,33 @@ function timerBand(): string | null {
 }
 
 describe('Scenario Drill view', () => {
+  it('renders the workspace root and drill frame with real CSS-module class names', async () => {
+    await renderBrowsing()
+
+    const root = screen.getByTestId('gd-workspace')
+    const drill = screen.getByTestId('gd-drill')
+    // A record instead of a class-name string would render `[object Object]`
+    // and silently drop every rule, which is a layout failure, not a style nit.
+    expect(root.className).toContain('workspace')
+    expect(root.className).not.toContain('[object')
+    // The overlay marker is what the host uses to pin a full-height view.
+    expect(root.hasAttribute('data-conversation-composer-overlay')).toBe(true)
+    expect(root.firstElementChild?.className).toContain('topBar')
+    expect(drill.className).toContain('workspace')
+    expect(drill.querySelector('[class*="timerBar"]')).not.toBeNull()
+    expect(drill.querySelector('[class*="dock"]')).not.toBeNull()
+  })
+
+  it('anchors every deck read to the calling Session workspace', async () => {
+    const port = fixturePort(catalog, details)
+    render(<ScenarioDrillView t={translator('en')} port={port} parentSessionId="outer-session" />)
+    await flush()
+
+    expect(port.listSessionIds).toEqual(['outer-session'])
+    expect(port.detailSessionIds).toHaveLength(1)
+    expect(port.detailSessionIds[0]?.[2]).toBe('outer-session')
+  })
+
   it('opens on the fixture deck with the stage tree and the first scenario', async () => {
     await renderBrowsing()
 

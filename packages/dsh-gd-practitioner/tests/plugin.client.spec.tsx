@@ -139,14 +139,14 @@ describe('Scenario Drill browser plugin', () => {
       descriptor.mode ?? 'unary',
       descriptor.cancellation?.parameter ?? null,
     ])).toEqual([
-      ['gdPractice', 'listDecks', [], 'direct', 'unary', null],
-      ['gdPractice', 'reloadDecks', [], 'direct', 'unary', null],
-      ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct', 'unary', null],
-      ['gdPractice', 'getDeckOverview', ['deckId'], 'direct', 'unary', null],
-      ['gdPractice', 'getSourceExcerpt', ['deckId', 'sourceId'], 'direct', 'unary', null],
+      ['gdPractice', 'listDecks', ['sessionId'], 'direct', 'unary', null],
+      ['gdPractice', 'reloadDecks', ['sessionId'], 'direct', 'unary', null],
+      ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId', 'sessionId'], 'direct', 'unary', null],
+      ['gdPractice', 'getDeckOverview', ['deckId', 'sessionId'], 'direct', 'unary', null],
+      ['gdPractice', 'getSourceExcerpt', ['deckId', 'sourceId', 'sessionId'], 'direct', 'unary', null],
       ['gdPractice', 'getPreferences', [], 'direct', 'unary', null],
       ['gdPractice', 'submitDrillAttempt', ['deckId', 'submission', 'parentSessionId'], 'direct', 'unary', null],
-      ['gdPractice', 'retryDrillAttempt', ['attemptId'], 'direct', 'unary', null],
+      ['gdPractice', 'retryDrillAttempt', ['attemptId', 'sessionId'], 'direct', 'unary', null],
       ['gdPractice', 'followAttemptStream', ['attemptId'], 'direct', 'stream', 'signal'],
       ['gdPractice', 'listAttempts', ['deckId', 'limit'], 'direct', 'unary', null],
       ['gdPractice', 'deleteDrillAttempt', ['attemptId'], 'direct', 'unary', null],
@@ -163,6 +163,12 @@ describe('Scenario Drill browser plugin', () => {
         .find(descriptor => descriptor.method === method)
         ?.parameters.find(parameter => parameter.wire === wire)?.acceptsUndefined
     expect(optional('submitDrillAttempt', 'parentSessionId')).toBe(true)
+    expect(optional('listDecks', 'sessionId')).toBe(true)
+    expect(optional('reloadDecks', 'sessionId')).toBe(true)
+    expect(optional('getScenarioDetail', 'sessionId')).toBe(true)
+    expect(optional('getDeckOverview', 'sessionId')).toBe(true)
+    expect(optional('getSourceExcerpt', 'sessionId')).toBe(true)
+    expect(optional('retryDrillAttempt', 'sessionId')).toBe(true)
     expect(optional('listAttempts', 'limit')).toBe(true)
     expect(optional('submitDrillAttempt', 'deckId')).toBeUndefined()
   })

@@ -3,14 +3,26 @@
 
 .workspace {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   box-sizing: border-box;
+  width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-s-14);
   font-family: var(--dsw-font-family);
-  background: var(--dsw-alias-bg-base);
+  /* A skin may make `bg-base` transparent so the wallpaper shows through the
+     chat column. This view is dense text, so it starts from the most opaque
+     layered token and stacks one more token layer on top; both stay theme
+     aware and neither hardcodes a color. */
+  background-color: var(--dsw-alias-bg-overlay);
+  background-image: linear-gradient(var(--dsw-alias-bg-layer-1), var(--dsw-alias-bg-layer-1));
+  /* The host seats the composer as an absolute overlay in this mode; the live
+     seat height keeps the bottom dock clickable instead of under it. */
+  padding-bottom: var(--dsh-composer-height, 0px);
 }
 
 .topBar {
@@ -108,8 +120,10 @@
 .body {
   display: grid;
   grid-template-columns: 288px minmax(0, 1fr);
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .pane {
@@ -117,4 +131,5 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }

@@ -7,11 +7,11 @@ import { isAbsolute, resolve } from 'node:path'
 
 import type { DshFileSystem } from '../../src/host/deck-fs.js'
 
-/** A workspace filesystem rooted at one directory. */
+/** A workspace filesystem rooted at one directory, with `cwd` overriding the base. */
 export function testFileSystem(base: string): DshFileSystem {
   return {
-    async resolve(path: string): Promise<string> {
-      return isAbsolute(path) ? path : resolve(base, path)
+    async resolve(path: string, options?: { cwd?: string }): Promise<string> {
+      return isAbsolute(path) ? path : resolve(options?.cwd ?? base, path)
     },
     processPath(target: string): string {
       return target

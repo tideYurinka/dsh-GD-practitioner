@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { load as parseYaml } from 'js-yaml'
 import { describe, expect, it } from 'vitest'
 
+import { compileCssModule } from '../tools/css-modules.js'
+
 const packageRoot = process.cwd()
 
 interface PackageManifest {
@@ -96,9 +98,17 @@ describe('view styling', () => {
       expect(fontFamilies.every(value => value.startsWith('var('))).toBe(true)
       const tokens = css.match(/var\(--(?:dsw|ds)-[a-z0-9-]+\)/gu) ?? []
       expect(tokens.length).toBeGreaterThan(10)
-      expect(tokens.every(token => /^var\(--(?:dsw-(?:alias|radius|elevation|font)-|ds-font-family-code)/u.test(token)))
+      expect(tokens.every(token => /^var\(--(?:dsw-(?:alias|radius|elevation|font)-|ds-font-family-code|dsh-composer-height)/u.test(token)))
         .toBe(true)
     }
+  })
+
+  it('emits every CSS-module export as a plain class-name string', async () => {
+    const compiled = await compileCssModule(join(packageRoot, VIEW_CSS), packageRoot)
+
+    expect(compiled.tagId).toBe(VIEW_CSS)
+    expect(compiled.exports.workspace).toMatch(/_[a-z]+$/u)
+    expect(Object.values(compiled.exports).every(value => typeof value === 'string')).toBe(true)
   })
 
   it('fills the view, scrolls inside the drill pane, and keeps both docks centred', async () => {
@@ -106,9 +116,32 @@ describe('view styling', () => {
     const treeCss = await readFile(join(packageRoot, TREE_CSS), 'utf8')
     const drillCss = await readFile(join(packageRoot, DRILL_CSS), 'utf8')
 
+    // The root is a slot occupant: it has to fill the available box rather than
+    // shrink to its content, and it owns the clip that keeps zones inside.
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*flex:\s*1 1 auto/u)
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*width:\s*100%/u)
     expect(viewCss).toMatch(/\.workspace\s*\{[^}]*height:\s*100%/u)
     expect(viewCss).toMatch(/\.workspace\s*\{[^}]*min-height:\s*0/u)
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*overflow:\s*hidden/u)
+    // A skin may make `bg-base` transparent; the surface must still hold text.
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*background-color:\s*var\(--dsw-alias-bg-overlay\)/u)
+    // The composer is an absolute overlay in this mode, so the dock clears it.
+    expect(viewCss).toMatch(/\.workspace\s*\{[^}]*padding-bottom:\s*var\(--dsh-composer-height/u)
+    // The split body and its right pane must be allowed to shrink and clip.
+    expect(viewCss).toMatch(/\.body\s*\{[^}]*flex:\s*1 1 auto/u)
+    expect(viewCss).toMatch(/\.body\s*\{[^}]*min-width:\s*0/u)
+    expect(viewCss).toMatch(/\.body\s*\{[^}]*overflow:\s*hidden/u)
+    expect(viewCss).toMatch(/\.pane\s*\{[^}]*overflow:\s*hidden/u)
+    // The left tree fills its fixed column and scrolls itself.
+    expect(treeCss).toMatch(/\.tree\s*\{[^}]*height:\s*100%/u)
+    expect(treeCss).toMatch(/\.tree\s*\{[^}]*min-width:\s*0/u)
     expect(treeCss).toMatch(/\.tree\s*\{[^}]*overflow-y:\s*auto/u)
+    // The drill workbench fills the right pane instead of shrinking to content.
+    expect(drillCss).toMatch(/\.workspace\s*\{[^}]*flex:\s*1 1 auto/u)
+    expect(drillCss).toMatch(/\.workspace\s*\{[^}]*width:\s*100%/u)
+    expect(drillCss).toMatch(/\.workspace\s*\{[^}]*overflow:\s*hidden/u)
+    expect(drillCss).toMatch(/\.paneWrap\s*\{[^}]*flex:\s*1 1 auto/u)
+    expect(drillCss).toMatch(/\.paneWrap\s*\{[^}]*overflow:\s*hidden/u)
     // The deletion dialog is borderless and lifts off the page with the panel elevation.
     const dialogCss = await readFile(join(packageRoot, DIALOG_CSS), 'utf8')
     expect(dialogCss).toMatch(/\.dialog\s*\{[^}]*border:\s*0/u)

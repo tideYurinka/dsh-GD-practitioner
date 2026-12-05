@@ -41,7 +41,7 @@ interface SubmittedTurn {
 export interface AttemptReviews {
   byScenario: ReadonlyMap<string, AttemptReview>
   submit(deckId: string, submission: DrillSubmissionInput, parentSessionId: string | undefined): void
-  retry(reviewKey: string): void
+  retry(reviewKey: string, sessionId?: string): void
   /** Forget the visible review so a re-drill appends a brand-new attempt. */
   reset(reviewKey: string): void
 }
@@ -118,7 +118,7 @@ export function useAttemptReviews(port: GdPracticePort | undefined): AttemptRevi
     send(attemptReviewKey(deckId, submission.scenarioId), { deckId, submission, parentSessionId })
   }, [send])
 
-  const retry = useCallback((reviewKey: string): void => {
+  const retry = useCallback((reviewKey: string, sessionId?: string): void => {
     if (port === undefined) return
     const attemptId = reviews.current.get(reviewKey)?.attemptId
     const turn = submitted.current.get(reviewKey)
@@ -130,7 +130,7 @@ export function useAttemptReviews(port: GdPracticePort | undefined): AttemptRevi
     const controller = subscribe(reviewKey)
     update(reviewKey, { status: 'submitting', markdown: '', failureReason: undefined })
     void (async () => {
-      const retried = await port.retryDrillAttempt(attemptId)
+      const retried = await port.retryDrillAttempt(attemptId, sessionId)
       if (controller.signal.aborted) return
       if (!retried.ok) {
         update(reviewKey, { status: 'failed', failureReason: retried.error.message })

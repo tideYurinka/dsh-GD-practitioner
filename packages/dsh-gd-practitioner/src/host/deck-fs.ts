@@ -28,11 +28,16 @@ export interface BoundDeckFs {
  * Resolve the configured decks root once and read every deck below it through
  * `ctx.fs`.
  * @param fs - the workspace filesystem service.
- * @param decksRoot - configured decks root, relative to the Host working directory or absolute.
+ * @param decksRoot - configured decks root; absolute, or relative to `cwd`.
+ * @param cwd - workspace root of the calling Session, or omitted for the Host working directory.
  * @returns the loader filesystem and the resolved root shown by the view.
  */
-export async function bindDeckFs(fs: DshFileSystem, decksRoot: string): Promise<BoundDeckFs> {
-  const root = fs.processPath(await fs.resolve(decksRoot))
+export async function bindDeckFs(
+  fs: DshFileSystem,
+  decksRoot: string,
+  cwd?: string,
+): Promise<BoundDeckFs> {
+  const root = fs.processPath(await fs.resolve(decksRoot, cwd === undefined ? undefined : { cwd }))
   return {
     root,
     deckFs: {

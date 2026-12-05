@@ -111,7 +111,7 @@ async function runAction(ctx: Context, args: GdPracticeArgs, exec: ToolRunContex
 
   switch (args.action) {
     case 'list_decks':
-      return await service.listDecks()
+      return await service.listDecks(exec.agent?.id)
     case 'reload_decks': {
       // Coaches are subagent-origin Sessions too, but an uncertain service lookup
       // must not open the decks root to them, so both signals deny the action.
@@ -119,21 +119,26 @@ async function runAction(ctx: Context, args: GdPracticeArgs, exec: ToolRunContex
       if (ownAttemptId !== undefined || subagent) {
         throw new Error(`${ACTION_FORBIDDEN}: reload_decks is reserved for the outer host Agent`)
       }
-      return await service.reloadDecks()
+      return await service.reloadDecks(exec.agent?.id)
     }
     case 'get_deck_overview': {
-      const overview = await service.getDeckOverview(requireArg(args.deckId, 'deckId', args.action))
+      const overview = await service.getDeckOverview(
+        requireArg(args.deckId, 'deckId', args.action),
+        exec.agent?.id,
+      )
       return overview === null ? null : deckOverviewForAgent(overview)
     }
     case 'get_scenario_detail':
       return await service.getScenarioDetail(
         requireArg(args.deckId, 'deckId', args.action),
         requireArg(args.scenarioId, 'scenarioId', args.action),
+        exec.agent?.id,
       )
     case 'get_source_excerpt':
       return await service.getSourceExcerpt(
         requireArg(args.deckId, 'deckId', args.action),
         requireArg(args.sourceId, 'sourceId', args.action),
+        exec.agent?.id,
       )
     case 'list_attempts': {
       const deckId = requireArg(args.deckId, 'deckId', args.action)

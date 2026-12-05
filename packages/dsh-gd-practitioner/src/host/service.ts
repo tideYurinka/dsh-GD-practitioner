@@ -51,6 +51,11 @@ export interface GdPracticeServiceConfig {
 /** Cordis service key and Remote namespace of the Scenario Drill service. */
 export const GD_PRACTICE_SERVICE = 'gdPractice'
 
+/** The `ctx.sessions` facet that carries a calling Session's workspace root. */
+interface SessionStoreLike {
+  get(id: string): { readonly header?: { readonly cwd?: string } } | undefined
+}
+
 /**
  * Read-only access to local Scenario Decks plus durable Drill Attempts.
  *
@@ -60,6 +65,8 @@ export const GD_PRACTICE_SERVICE = 'gdPractice'
  */
 export class GdPracticeService extends TypertRemoteService {
   private loaded: DeckLoadResult | undefined
+  /** Root `loaded` was scanned from, so a caller in another workspace rescans. */
+  private loadedRoot: string | undefined
   private readonly attempts: AttemptRunner
   private readonly sync: AttemptSync
   private readonly followUps: FollowUpManager
@@ -84,25 +91,36 @@ export class GdPracticeService extends TypertRemoteService {
     })
   }
 
-  /** Decks, stages, and scenario rows for the browsing view. */
+  /**
+   * Decks, stages, and scenario rows for the browsing view.
+   * @param sessionId - calling Session whose workspace root anchors a relative `decksRoot`.
+   */
   @Remote
-  async listDecks(): Promise<DeckCatalog> {
-    return (await this.load(false)).catalog
+  async listDecks(sessionId?: string): Promise<DeckCatalog> {
+    return (await this.load(false, sessionId)).catalog
   }
 
-  /** Re-read every deck from disk and return the refreshed catalog. */
+  /**
+   * Re-read every deck from disk and return the refreshed catalog.
+   * @param sessionId - calling Session whose workspace root anchors a relative `decksRoot`.
+   */
   @Remote
-  async reloadDecks(): Promise<DeckCatalog> {
-    const loaded = await this.load(true)
+  async reloadDecks(sessionId?: string): Promise<DeckCatalog> {
+    const loaded = await this.load(true, sessionId)
     // Every open view follows this deck's stream, so a manual reload reaches them too.
     this.sync.reloaded()
     return loaded.catalog
   }
 
-  /** One Scenario Card with its Speaking Cards, or `null` when it is gone. */
+  /**
+   * One Scenario Card with its Speaking Cards, or `null` when it is gone.
+   * @param deckId - deck holding the card.
+   * @param scenarioId - card id within the deck.
+   * @param sessionId - calling Session whose workspace root anchors a relative `decksRoot`.
+   */
   @Remote
-  async getScenarioDetail(deckId: string, scenarioId: string): Promise<ScenarioDetail | null> {
-    const loaded = await this.load(false)
+  async getScenarioDetail(deckId: string, scenarioId: string, sessionId?: string): Promise<ScenarioDetail | null> {
+    const loaded = await this.load(false, sessionId)
     return loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null
   }
 
@@ -112,11 +130,12 @@ export class GdPracticeService extends TypertRemoteService {
    * The records come from the same bounded window the browser tree follows, so
    * the metrics a caller reads here are the ones the tree shows.
    * @param deckId - deck to summarize.
+   * @param sessionId - calling Session whose workspace root anchors a relative `decksRoot`.
    * @returns the overview, or `null` when no such deck is loaded.
    */
   @Remote
-  async getDeckOverview(deckId: string): Promise<DeckOverview | null> {
-    const loaded = await this.load(false)
+  async getDeckOverview(deckId: string, sessionId?: string): Promise<DeckOverview | null> {
+    const loaded = await this.load(false, sessionId)
     const deck = loaded.decks.get(deckId)
     if (deck === undefined) return null
     return buildDeckOverview(
@@ -130,11 +149,12 @@ export class GdPracticeService extends TypertRemoteService {
    * One source-catalog entry as bounded descriptive text.
    * @param deckId - deck holding the source catalog.
    * @param sourceId - catalog entry id, as a Speaking Card references it.
+   * @param sessionId - calling Session whose workspace root anchors a relative `decksRoot`.
    * @returns the excerpt, or `null` when the deck or entry is not loaded.
    */
   @Remote
-  async getSourceExcerpt(deckId: string, sourceId: string): Promise<SourceExcerpt | null> {
-    const loaded = await this.load(false)
+  async getSourceExcerpt(deckId: string, sourceId: string, sessionId?: string): Promise<SourceExcerpt | null> {
+    const loaded = await this.load(false, sessionId)
     const entry = loaded.decks.get(deckId)?.deck.sourceCatalog.find(source => source.id === sourceId)
     if (entry === undefined) return null
     return buildSourceExcerpt(deckId, entry)
@@ -183,18 +203,19 @@ export class GdPracticeService extends TypertRemoteService {
     submission: DrillSubmissionInput,
     parentSessionId?: string,
   ): Promise<DrillAttempt> {
-    await this.load(false)
+    await this.load(false, parentSessionId)
     return await this.attempts.submit(deckId, submission, parentSessionId)
   }
 
   /**
    * Re-evaluate one failed attempt with its saved transcript and timers.
    * @param attemptId - the failed attempt.
+   * @param sessionId - calling Session whose workspace root anchors a relative `decksRoot`.
    * @returns the stored attempt, back in `submitting`.
    */
   @Remote
-  async retryDrillAttempt(attemptId: string): Promise<DrillAttempt> {
-    await this.load(false)
+  async retryDrillAttempt(attemptId: string, sessionId?: string): Promise<DrillAttempt> {
+    await this.load(false, sessionId)
     return await this.attempts.retry(attemptId)
   }
 
@@ -301,10 +322,21 @@ export class GdPracticeService extends TypertRemoteService {
     }
   }
 
-  private async load(reload: boolean): Promise<DeckLoadResult> {
-    if (!reload && this.loaded !== undefined) return this.loaded
-    const { deckFs, root } = await bindDeckFs(this.ctx.get('fs') as DshFileSystem, this.config.decksRoot)
+  /** Workspace root of one calling Session, or `undefined` when this Host has no such live Session. */
+  private sessionCwd(sessionId: string | undefined): string | undefined {
+    if (sessionId === undefined) return undefined
+    const sessions = this.ctx.get('sessions') as SessionStoreLike | undefined
+    return sessions?.get(sessionId)?.header?.cwd
+  }
+
+  private async load(reload: boolean, sessionId?: string): Promise<DeckLoadResult> {
+    const fs = this.ctx.get('fs') as DshFileSystem
+    const cwd = this.sessionCwd(sessionId)
+    const { deckFs, root } = await bindDeckFs(fs, this.config.decksRoot, cwd)
+    // The same root keeps its scan; a caller from another workspace gets its own.
+    if (!reload && this.loaded !== undefined && this.loadedRoot === root) return this.loaded
     this.loaded = await loadDecks(root, deckFs)
+    this.loadedRoot = root
     return this.loaded
   }
 }

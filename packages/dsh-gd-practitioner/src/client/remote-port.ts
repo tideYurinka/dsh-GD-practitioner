@@ -28,16 +28,21 @@ export type RemoteResultLike<T> =
 
 /** Operations the Scenario Drill view consumes. */
 export interface GdPracticePort {
-  listDecks(): Promise<RemoteResultLike<DeckCatalog>>
-  reloadDecks(): Promise<RemoteResultLike<DeckCatalog>>
-  getScenarioDetail(deckId: string, scenarioId: string): Promise<RemoteResultLike<ScenarioDetail | null>>
+  /** Decks under the Session's workspace root; a relative decks root anchors there. */
+  listDecks(sessionId?: string): Promise<RemoteResultLike<DeckCatalog>>
+  reloadDecks(sessionId?: string): Promise<RemoteResultLike<DeckCatalog>>
+  getScenarioDetail(
+    deckId: string,
+    scenarioId: string,
+    sessionId?: string,
+  ): Promise<RemoteResultLike<ScenarioDetail | null>>
   getPreferences(): Promise<RemoteResultLike<PracticePreferences>>
   submitDrillAttempt(
     deckId: string,
     submission: DrillSubmissionInput,
     parentSessionId: string | undefined,
   ): Promise<RemoteResultLike<DrillAttempt>>
-  retryDrillAttempt(attemptId: string): Promise<RemoteResultLike<DrillAttempt>>
+  retryDrillAttempt(attemptId: string, sessionId?: string): Promise<RemoteResultLike<DrillAttempt>>
   /** Follow one attempt's review; dropping the signal never stops the Host's evaluation. */
   followAttemptStream(attemptId: string, signal: AbortSignal): AsyncIterable<AttemptStreamEvent>
   /** One deck's attempt history, newest first and bounded by the Host. */

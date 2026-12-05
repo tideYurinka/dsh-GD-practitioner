@@ -115,7 +115,9 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     if (port === undefined) return
     if (!quiet) setBusy(true)
     setListError(null)
-    const result = reload ? await port.reloadDecks() : await port.listDecks()
+    const result = reload
+      ? await port.reloadDecks(parentSessionId)
+      : await port.listDecks(parentSessionId)
     setBusy(false)
     if (!result.ok) {
       setListError(result.error.message)
@@ -125,7 +127,7 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     setDeckId(current => result.value.decks.some(deck => deck.id === current)
       ? current
       : result.value.decks[0]?.id ?? null)
-  }, [port])
+  }, [parentSessionId, port])
 
   useEffect(() => { void loadCatalog(false) }, [loadCatalog])
 
@@ -165,14 +167,14 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     }
     let cancelled = false
     void (async () => {
-      const result = await port.getScenarioDetail(activeDeck.id, activeScenarioId)
+      const result = await port.getScenarioDetail(activeDeck.id, activeScenarioId, parentSessionId)
       if (cancelled) return
       setPane(result.ok
         ? { scenarioId: activeScenarioId, detail: result.value, error: null }
         : { scenarioId: activeScenarioId, detail: null, error: result.error.message })
     })()
     return () => { cancelled = true }
-  }, [port, activeDeck, activeScenarioId])
+  }, [parentSessionId, port, activeDeck, activeScenarioId])
 
   const changeWpm = useCallback((next: DrillWpm) => {
     paceChosen.current = true
@@ -189,8 +191,8 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
   }, [parentSessionId, submitReview])
 
   const retryAttempt = useCallback((reviewKey: string) => {
-    retryReview(reviewKey)
-  }, [retryReview])
+    retryReview(reviewKey, parentSessionId)
+  }, [parentSessionId, retryReview])
 
   // Leaving a stored attempt's playback for a live card never keeps the frozen
   // pane: the drilled scenario is what the reader asked to see.
@@ -272,8 +274,14 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     }
   }, [audioPort, cardLanguage, reportCaptureFailure, speechCatalog, speechPort, voiceStatus.mode, voiceStatus.providerId])
 
+  // The overlay marker is what makes the host pin this view to the scrollport;
+  // without it the view grows to its content and its zones fall below the fold.
   return (
-    <section className={styles.workspace} data-testid="gd-workspace">
+    <section
+      className={styles.workspace}
+      data-testid="gd-workspace"
+      data-conversation-composer-overlay=""
+    >
       <header className={styles.topBar}>
         <div className={styles.modes} role="group" aria-label={t('mode.group')}>
           <button type="button" className={styles.modeActive} aria-pressed="true">
