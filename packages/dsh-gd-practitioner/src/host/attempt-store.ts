@@ -49,7 +49,7 @@ export const drillAttemptSchema = z.strictObject({
   id: z.string().min(1),
   deckId: z.string().min(1),
   scenarioId: z.string().min(1),
-  parentSessionId: z.string(),
+  parentSessionId: z.string().optional(),
   scenarioSnapshot: attemptSnapshotSchema,
   status: z.enum(['submitting', 'completed', 'failed']),
   failureReason: z.string().optional(),

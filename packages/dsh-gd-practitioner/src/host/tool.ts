@@ -14,11 +14,20 @@
  * - `submitDrillAttempt`, `retryDrillAttempt`, `sendFollowUp`,
  *   `releaseAttemptHandle`, and `deleteDrillAttempt` are user-only, so they are
  *   absent from the action set and unreachable by any Agent.
+ *
+ * Every attempt a caller receives is also projected to the Agent-facing shape,
+ * so the learner's timings never enter an Agent's context in the first place.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferValue, ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 
+import {
+  attemptDetailForAgent,
+  attemptForAgent,
+  attemptSummaryForAgent,
+  deckOverviewForAgent,
+} from './agent-projection.js'
 import { GD_PRACTICE_SERVICE, type GdPracticeService } from './service.js'
 
 /** Name the Harness registers this tool under. */
@@ -63,11 +72,11 @@ interface GdPracticeArgs {
 /** The whole model-facing documentation of the action set. */
 const ACTION_DESCRIPTION = 'list_decks -> the deck catalog. '
   + 'reload_decks -> re-read every deck from disk; outer host Agent only. '
-  + 'get_deck_overview (deckId) -> one deck with its cards, practice metrics, archived history, and load warnings. '
+  + 'get_deck_overview (deckId) -> one deck with its cards, practice metrics without the learner\'s timings, archived history, and load warnings. '
   + 'get_scenario_detail (deckId, scenarioId) -> one Scenario Card with its Speaking Cards. '
   + 'get_source_excerpt (deckId, sourceId) -> one source catalog entry, at most 2000 characters. '
-  + 'list_attempts (deckId, limit?) -> Drill Attempts, newest first. '
-  + 'get_attempt_detail (attemptId) -> one attempt with its stored review and follow-up conversation. '
+  + 'list_attempts (deckId, limit?) -> Drill Attempts, newest first, without the learner\'s timings. '
+  + 'get_attempt_detail (attemptId) -> one attempt with its stored review and follow-up conversation, without the learner\'s timings. '
   + 'update_attempt_note (attemptId, note) -> the updated attempt; a Coach session may update only the attempt it is coaching.'
 
 /** One argument the chosen action cannot run without. */
@@ -112,8 +121,10 @@ async function runAction(ctx: Context, args: GdPracticeArgs, exec: ToolRunContex
       }
       return await service.reloadDecks()
     }
-    case 'get_deck_overview':
-      return await service.getDeckOverview(requireArg(args.deckId, 'deckId', args.action))
+    case 'get_deck_overview': {
+      const overview = await service.getDeckOverview(requireArg(args.deckId, 'deckId', args.action))
+      return overview === null ? null : deckOverviewForAgent(overview)
+    }
     case 'get_scenario_detail':
       return await service.getScenarioDetail(
         requireArg(args.deckId, 'deckId', args.action),
@@ -127,10 +138,15 @@ async function runAction(ctx: Context, args: GdPracticeArgs, exec: ToolRunContex
     case 'list_attempts': {
       const deckId = requireArg(args.deckId, 'deckId', args.action)
       const attempts = await service.listAttempts(deckId, args.limit)
-      return { attempts, truncated: attempts.length < service.countAttempts(deckId) }
+      return {
+        attempts: attempts.map(attemptSummaryForAgent),
+        truncated: attempts.length < service.countAttempts(deckId),
+      }
     }
-    case 'get_attempt_detail':
-      return await service.getAttemptDetail(requireArg(args.attemptId, 'attemptId', args.action))
+    case 'get_attempt_detail': {
+      const detail = await service.getAttemptDetail(requireArg(args.attemptId, 'attemptId', args.action))
+      return detail === null ? null : attemptDetailForAgent(detail)
+    }
     case 'update_attempt_note': {
       const attemptId = requireArg(args.attemptId, 'attemptId', args.action)
       if (args.note === undefined) {
@@ -139,7 +155,7 @@ async function runAction(ctx: Context, args: GdPracticeArgs, exec: ToolRunContex
       if (ownAttemptId !== undefined && ownAttemptId !== attemptId) {
         throw new Error(`${ATTEMPT_FORBIDDEN}: a Coach session may update only its own attempt`)
       }
-      return await service.updateAttemptNote(attemptId, args.note)
+      return attemptForAgent(await service.updateAttemptNote(attemptId, args.note))
     }
   }
 }

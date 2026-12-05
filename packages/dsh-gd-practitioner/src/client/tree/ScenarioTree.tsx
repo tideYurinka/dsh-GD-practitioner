@@ -1,8 +1,9 @@
 /**
  * The left Scenario Tree: the readiness overview, the four sort orders, the
  * practiced-card filter, the stage-grouped Level 1 rows with their pie-chart
- * icons, the Level 2 Drill Attempt rows with their guarded deletion, and the
- * archived scenarios whose YAML left the deck.
+ * icons, the Level 2 Drill Attempt rows that open a stored attempt's playback
+ * and keep their guarded deletion, and the archived scenarios whose YAML left
+ * the deck.
  *
  * Every number here is derived in memory from the attempt records the view
  * feeds in; nothing is stored twice.
@@ -18,11 +19,11 @@ import type {
 import type { DrillTranslate } from '../remote-port.js'
 import { ConfirmDialog } from './ConfirmDialog.js'
 import {
+  averageWaitBand,
   newestScore,
   scoreText,
   secondsText,
   SORT_MODES,
-  waitBand,
   type ArchivedScenario,
   type SortMode,
   type TreeDerivation,
@@ -40,12 +41,16 @@ export interface ScenarioTreeProps {
   listError: string | null
   activeScenarioId: string | null
   activeArchivedId: string | null
+  /** The attempt whose frozen playback the pane is showing, if any. */
+  activeAttemptId: string | null
   sort: SortMode
   hidePracticed: boolean
   onSortChange: (sort: SortMode) => void
   onHidePracticedChange: (hidden: boolean) => void
   onSelectScenario: (scenarioId: string) => void
   onSelectArchived: (scenarioId: string) => void
+  /** Open one stored attempt's cold playback. */
+  onSelectAttempt: (attemptId: string) => void
   /** Remove one attempt; the view owns the Remote call. */
   onDeleteAttempt: (attemptId: string) => void
 }
@@ -143,12 +148,14 @@ export function ScenarioTree({
   listError,
   activeScenarioId,
   activeArchivedId,
+  activeAttemptId,
   sort,
   hidePracticed,
   onSortChange,
   onHidePracticedChange,
   onSelectScenario,
   onSelectArchived,
+  onSelectAttempt,
   onDeleteAttempt,
 }: ScenarioTreeProps) {
   const { groups, archived, overview } = derivation
@@ -240,16 +247,24 @@ export function ScenarioTree({
           data-testid="gd-attempt-row"
           data-attempt-id={attempt.id}
         >
-          <span className={styles.attemptStamp}>{stampOf(attempt.createdAt)}</span>
-          <span className={styles.attemptTiming}>
-            {t('tree.attempt.timing', {
-              wait: secondsText(attempt.waitTimeMs),
-              speaking: secondsText(attempt.speakingTimeMs),
-            })}
-          </span>
-          <span className={styles.attemptBadge} data-status={attempt.status}>
-            {badgeOf(attempt)}
-          </span>
+          <button
+            type="button"
+            className={styles.attemptOpen}
+            data-testid="gd-attempt-open"
+            aria-current={attempt.id === activeAttemptId ? 'true' : undefined}
+            onClick={() => { onSelectAttempt(attempt.id) }}
+          >
+            <span className={styles.attemptStamp}>{stampOf(attempt.createdAt)}</span>
+            <span className={styles.attemptTiming}>
+              {t('tree.attempt.timing', {
+                wait: secondsText(attempt.waitTimeMs),
+                speaking: secondsText(attempt.speakingTimeMs),
+              })}
+            </span>
+            <span className={styles.attemptBadge} data-status={attempt.status}>
+              {badgeOf(attempt)}
+            </span>
+          </button>
           <button
             type="button"
             className={styles.attemptDelete}
@@ -297,7 +312,7 @@ export function ScenarioTree({
         <span
           className={styles.metric}
           data-testid="gd-metric-wait"
-          data-band={overview.averageWaitMs === null ? 'none' : waitBand(overview.averageWaitMs)}
+          data-band={overview.averageWaitMs === null ? 'none' : averageWaitBand(overview.averageWaitMs)}
         >
           {overview.averageWaitMs === null
             ? t('tree.noData')

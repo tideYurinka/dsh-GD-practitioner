@@ -11,6 +11,7 @@ import {
   type DrillAttemptSummary,
   type DrillStoreEvent,
 } from '../shared/contract.js'
+import { newestFirst } from '../shared/attempt-history.js'
 import type { AttemptStore } from './attempt-store.js'
 import { ChangeSignal } from './change-signal.js'
 
@@ -45,11 +46,6 @@ export function summarizeAttempt(attempt: DrillAttempt): DrillAttemptSummary {
     title: attempt.scenarioSnapshot.title,
     ...totalScore === undefined ? {} : { totalScore },
   }
-}
-
-/** Newest attempt first, so the tree's Level 2 rows are reverse-chronological. */
-function newestFirst(left: DrillAttemptSummary, right: DrillAttemptSummary): number {
-  return right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id)
 }
 
 /**

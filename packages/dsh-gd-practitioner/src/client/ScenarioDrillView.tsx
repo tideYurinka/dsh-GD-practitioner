@@ -4,12 +4,13 @@
  * fills the conversation view it is registered into, so the host composer stays
  * below it and only the panes scroll.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { DeckCatalog, DeckSummary, ScenarioDetail } from '../shared/contract.js'
+import type { DeckCatalog, DeckSummary, DrillAttempt, ScenarioDetail } from '../shared/contract.js'
 import type { DrillSubmission, DrillWpm } from './drill/machine.js'
-import { DRILL_CONSTANTS, toDrillWpm } from './drill/machine.js'
+import { DEFAULT_DRILL_WPM, DRILL_CONSTANTS, toDrillWpm } from './drill/machine.js'
 import { DrillWorkspace, type DrillVoiceConfig } from './drill/DrillWorkspace.js'
+import { AttemptPlaybackPanel } from './review/AttemptPlaybackPanel.js'
 import { attemptReviewKey, useAttemptReviews } from './review/use-attempt-reviews.js'
 import styles from './ScenarioDrillView.module.css'
 import type { DrillTranslate, GdPracticePort } from './remote-port.js'
@@ -60,12 +61,13 @@ interface DetailState {
   error: string | null
 }
 
-/** Reading pace persisted in this browser; a blocked or empty store falls back. */
-function readStoredWpm(): DrillWpm {
+/** Reading pace persisted in this browser; `null` when this browser holds no value. */
+function readStoredWpm(): DrillWpm | null {
   try {
-    return toDrillWpm(window.localStorage.getItem(WPM_STORAGE_KEY))
+    const stored = window.localStorage.getItem(WPM_STORAGE_KEY)
+    return stored === null ? null : toDrillWpm(stored)
   } catch {
-    return toDrillWpm(undefined)
+    return null
   }
 }
 
@@ -83,17 +85,26 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
   const [sort, setSort] = useState<SortMode>('likelihood')
   const [hidePracticed, setHidePracticed] = useState(false)
   const [pane, setPane] = useState<DetailState>({ scenarioId: null, detail: null, error: null })
-  const [wpm, setWpm] = useState<DrillWpm>(readStoredWpm)
+  const [wpm, setWpm] = useState<DrillWpm>(() => readStoredWpm() ?? DEFAULT_DRILL_WPM)
   const [configuredProviderId, setConfiguredProviderId] = useState<string | null>(null)
+  /** The stored attempt whose frozen playback the pane shows, if any. */
+  const [playbackId, setPlaybackId] = useState<string | null>(null)
+  /** Whether this browser's pace is the reader's own choice, which the row must not override. */
+  const paceChosen = useRef(false)
 
   // The voice preflight belongs to the whole view, not to one scenario card.
   const voice = useVoiceRuntime({ speech, audio, configuredProviderId })
 
+  // Speech readiness and the row's default pace arrive together, so a browser
+  // with no stored pace starts at the deck owner's value instead of a constant.
   useEffect(() => {
     if (port === undefined) return
     let cancelled = false
-    void port.getVoicePreference().then((result) => {
-      if (!cancelled && result.ok) setConfiguredProviderId(result.value.providerId)
+    void port.getPreferences().then((result) => {
+      if (cancelled || !result.ok) return
+      setConfiguredProviderId(result.value.speechProviderId)
+      if (paceChosen.current || readStoredWpm() !== null) return
+      setWpm(toDrillWpm(result.value.defaultWpm))
     })
     return () => { cancelled = true }
   }, [port])
@@ -128,6 +139,7 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
       ? current
       : activeDeck?.scenarios[0]?.id ?? null)
     setArchivedId(null)
+    setPlaybackId(null)
   }, [activeDeck])
 
   const activeScenarioId = activeDeck === null ? null : scenarioId
@@ -163,6 +175,7 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
   }, [port, activeDeck, activeScenarioId])
 
   const changeWpm = useCallback((next: DrillWpm) => {
+    paceChosen.current = true
     setWpm(next)
     try {
       window.localStorage.setItem(WPM_STORAGE_KEY, String(next))
@@ -172,20 +185,29 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
   }, [])
 
   const submitAttempt = useCallback((deckId: string, submission: DrillSubmission) => {
-    submitReview(deckId, submission, parentSessionId ?? '')
+    submitReview(deckId, submission, parentSessionId)
   }, [parentSessionId, submitReview])
 
   const retryAttempt = useCallback((reviewKey: string) => {
     retryReview(reviewKey)
   }, [retryReview])
 
+  // Leaving a stored attempt's playback for a live card never keeps the frozen
+  // pane: the drilled scenario is what the reader asked to see.
   const selectScenario = useCallback((next: string) => {
     setArchivedId(null)
+    setPlaybackId(null)
     setScenarioId(next)
+  }, [])
+
+  const selectArchived = useCallback((next: string) => {
+    setPlaybackId(null)
+    setArchivedId(next)
   }, [])
 
   const navigate = useCallback((direction: -1 | 1) => {
     setArchivedId(null)
+    setPlaybackId(null)
     setScenarioId(current => {
       if (current === null) return current
       const index = tree.visible.findIndex(row => row.ref.id === current)
@@ -195,11 +217,12 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
 
   const deleteAttempt = useCallback((attemptId: string) => {
     if (port === undefined) return
+    if (playbackId === attemptId) setPlaybackId(null)
     void (async () => {
       const result = await port.deleteDrillAttempt(attemptId)
       if (result.ok) refreshAttempts()
     })()
-  }, [port, refreshAttempts])
+  }, [playbackId, port, refreshAttempts])
 
   const warnings = catalog?.warnings ?? []
   const stageOf = (stageId: string): string | undefined =>
@@ -214,6 +237,24 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
   const reDrill = useCallback(() => {
     if (reviewKey !== null) resetReview(reviewKey)
   }, [resetReview, reviewKey])
+
+  // A stored attempt plays back cold, and its card may have left the deck after
+  // the attempt was recorded, which is exactly what the archived group holds.
+  const playbackAttempt = playbackId === null
+    ? undefined
+    : attempts.find(attempt => attempt.id === playbackId)
+  const playbackArchived = playbackAttempt !== undefined && activeDeck !== null
+    && !activeDeck.scenarios.some(scenario => scenario.id === playbackAttempt.scenarioId)
+
+  /** Start a brand-new attempt from one historical one, when its card still exists. */
+  const redrillFromHistory = useCallback((attempt: DrillAttempt) => {
+    if (activeDeck === null) return
+    if (!activeDeck.scenarios.some(scenario => scenario.id === attempt.scenarioId)) return
+    resetReview(attemptReviewKey(activeDeck.id, attempt.scenarioId))
+    setArchivedId(null)
+    setPlaybackId(null)
+    setScenarioId(attempt.scenarioId)
+  }, [activeDeck, resetReview])
 
   // The drill speaks only while the preflight says voice is usable for this deck's language.
   const { status: voiceStatus, speech: speechPort, audio: audioPort, catalog: speechCatalog, reportCaptureFailure } = voice
@@ -287,25 +328,38 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
           listError={listError}
           activeScenarioId={activeScenarioId}
           activeArchivedId={archivedId}
+          activeAttemptId={playbackId}
           sort={sort}
           hidePracticed={hidePracticed}
           onSortChange={setSort}
           onHidePracticedChange={setHidePracticed}
           onSelectScenario={selectScenario}
-          onSelectArchived={setArchivedId}
+          onSelectArchived={selectArchived}
+          onSelectAttempt={setPlaybackId}
           onDeleteAttempt={deleteAttempt}
         />
 
         <div className={styles.pane}>
           {port === undefined
             ? <p className={styles.muted}>{t('state.unavailable')}</p>
-            : archivedId !== null
+            : playbackId !== null
               ? (
-                <p className={styles.muted} data-testid="gd-archived-pane">
-                  {t('tree.archivedMissing')}
-                </p>
+                <AttemptPlaybackPanel
+                  key={playbackId}
+                  t={t}
+                  port={port}
+                  attemptId={playbackId}
+                  archived={playbackArchived}
+                  onRedrill={redrillFromHistory}
+                />
               )
-              : pane.error !== null
+              : archivedId !== null
+                ? (
+                  <p className={styles.muted} data-testid="gd-archived-pane">
+                    {t('tree.archivedMissing')}
+                  </p>
+                )
+                : pane.error !== null
                 ? <p className={styles.muted}>{t('state.detailFailed', { message: pane.error })}</p>
                 : pendingDetail
                   ? <p className={styles.muted}>{t('state.loadingScenario')}</p>

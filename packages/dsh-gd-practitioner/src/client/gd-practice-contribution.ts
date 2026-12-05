@@ -32,18 +32,33 @@ function jsonCodec(typeSymbol: string): TypertCodec {
   }
 }
 
-function parameter(name: string): InvocationParameterDescriptor {
-  return { name, wire: name, source: 'json', codec: jsonCodec('json') }
+/**
+ * One JSON parameter. An optional Host argument is declared `acceptsUndefined`,
+ * which is what lets the gateway accept a call that omits it.
+ */
+function parameter(name: string, optional: boolean): InvocationParameterDescriptor {
+  return {
+    name,
+    wire: name,
+    source: 'json',
+    codec: jsonCodec('json'),
+    ...optional ? { acceptsUndefined: true } : {},
+  }
 }
 
-function descriptor(method: string, parameters: readonly string[]): InvocationDescriptor {
+/** One endpoint; `optional` names the Host parameters declared `T | undefined`. */
+function descriptor(
+  method: string,
+  parameters: readonly string[],
+  optional: readonly string[] = [],
+): InvocationDescriptor {
   return {
     id: `${PACKAGE_NAME}#${NAMESPACE}/${method}`,
     service: NAMESPACE,
     namespace: NAMESPACE,
     method,
     invocation: { kind: 'direct' },
-    parameters: parameters.map(parameter),
+    parameters: parameters.map(name => parameter(name, optional.includes(name))),
     result: jsonCodec('json'),
   }
 }
@@ -66,11 +81,11 @@ export const GD_PRACTICE_CONTRIBUTION: TypertRemoteContribution = {
     descriptor('getScenarioDetail', ['deckId', 'scenarioId']),
     descriptor('getDeckOverview', ['deckId']),
     descriptor('getSourceExcerpt', ['deckId', 'sourceId']),
-    descriptor('getVoicePreference', []),
-    descriptor('submitDrillAttempt', ['deckId', 'submission', 'parentSessionId']),
+    descriptor('getPreferences', []),
+    descriptor('submitDrillAttempt', ['deckId', 'submission', 'parentSessionId'], ['parentSessionId']),
     descriptor('retryDrillAttempt', ['attemptId']),
     stream('followAttemptStream', ['attemptId']),
-    descriptor('listAttempts', ['deckId', 'limit']),
+    descriptor('listAttempts', ['deckId', 'limit'], ['limit']),
     descriptor('deleteDrillAttempt', ['attemptId']),
     stream('followStore', ['deckId']),
     descriptor('getAttemptDetail', ['attemptId']),

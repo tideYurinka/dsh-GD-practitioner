@@ -15,7 +15,6 @@ import {
   average,
   averageWaitOf,
   historyByScenario,
-  newestFirst,
   recentScores,
   type ScenarioHistory,
 } from '../../shared/attempt-history.js'
@@ -85,11 +84,6 @@ export interface TreeOptions {
   hidePracticed: boolean
   /** The drilled scenario stays visible even when it is practiced. */
   activeScenarioId: string | null
-}
-
-/** Group one deck's attempts by the scenario they belong to, newest first. */
-function statsByScenario(attempts: readonly DrillAttemptSummary[]): Map<string, ScenarioStat> {
-  return historyByScenario(attempts)
 }
 
 function latestScore(row: TreeScenario): number {
@@ -173,7 +167,7 @@ export function deriveTree(
     overview: { practiced: 0, total: 0, averageWaitMs: null, recentAverageScore: null, maxTotalScore: null },
   }
   if (deck === null) return empty
-  const stats = statsByScenario(attempts)
+  const stats = historyByScenario(attempts)
   const compare = comparator(options.sort)
   const groups = deck.stages
     .map(stage => ({
@@ -206,8 +200,8 @@ export function scoreBand(score: number, maxTotalScore: number): ScoreBand {
   return 'red'
 }
 
-/** Whether the metric is on the two-second pace the acceptance asks for. */
-export function waitBand(averageWaitMs: number): 'green' | 'amber' {
+/** Whether the deck's mean wait is on the two-second pace. */
+export function averageWaitBand(averageWaitMs: number): 'green' | 'amber' {
   return averageWaitMs <= WAIT_GREEN_MAX_MS ? 'green' : 'amber'
 }
 

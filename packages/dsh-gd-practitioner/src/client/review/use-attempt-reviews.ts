@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { DrillAttemptStatus, DrillSubmissionInput } from '../../shared/contract.js'
+import { messageOf } from '../../shared/error-text.js'
 import type { GdPracticePort } from '../remote-port.js'
 
 /** What the review panel shows for one scenario. */
@@ -33,20 +34,16 @@ export function attemptReviewKey(deckId: string, scenarioId: string): string {
 interface SubmittedTurn {
   deckId: string
   submission: DrillSubmissionInput
-  parentSessionId: string
+  parentSessionId: string | undefined
 }
 
 /** Review state per Scenario Card plus the operations that drive it. */
 export interface AttemptReviews {
   byScenario: ReadonlyMap<string, AttemptReview>
-  submit(deckId: string, submission: DrillSubmissionInput, parentSessionId: string): void
+  submit(deckId: string, submission: DrillSubmissionInput, parentSessionId: string | undefined): void
   retry(reviewKey: string): void
   /** Forget the visible review so a re-drill appends a brand-new attempt. */
   reset(reviewKey: string): void
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**
@@ -117,7 +114,7 @@ export function useAttemptReviews(port: GdPracticePort | undefined): AttemptRevi
     })()
   }, [follow, port, subscribe, update])
 
-  const submit = useCallback((deckId: string, submission: DrillSubmissionInput, parentSessionId: string): void => {
+  const submit = useCallback((deckId: string, submission: DrillSubmissionInput, parentSessionId: string | undefined): void => {
     send(attemptReviewKey(deckId, submission.scenarioId), { deckId, submission, parentSessionId })
   }, [send])
 

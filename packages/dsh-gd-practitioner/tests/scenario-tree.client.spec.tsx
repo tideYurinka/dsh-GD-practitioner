@@ -210,7 +210,7 @@ class SharedHost {
       },
       getScenarioDetail: (deckId, scenarioId) =>
         ok(this.details.get(`${deckId}/${scenarioId}`) ?? null),
-      getVoicePreference: () => ok({ providerId: null }),
+      getPreferences: () => ok({ speechProviderId: null, defaultWpm: 150 }),
       submitDrillAttempt: () => Promise.reject(new Error('the tree tests never submit')),
       retryDrillAttempt: () => Promise.reject(new Error('the tree tests never retry')),
       followAttemptStream: () => (async function* empty() { /* the tree owns no review stream */ })(),

@@ -99,6 +99,7 @@ async function mount(options: { seed?: DrillAttempt[]; logs?: SessionLogs } = {}
   })
   await ctx.plugin(GdPracticeService, {
     decksRoot: 'local-prep',
+    defaultWpm: 150,
     store: await AttemptStore.open(facility),
     coach: { commentLanguage: 'en' },
   })

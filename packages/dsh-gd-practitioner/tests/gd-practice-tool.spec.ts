@@ -66,6 +66,7 @@ async function mount(seed: DrillAttempt[] = [], options: { sessions?: SessionsLi
   const store = await AttemptStore.open(facility)
   await ctx.plugin(GdPracticeService, {
     decksRoot: 'local-prep',
+    defaultWpm: 150,
     store,
     coach: { commentLanguage: 'en' },
   })
@@ -193,31 +194,60 @@ describe('gd_practice read actions', () => {
 
     const overview = await callTool(tool, { action: 'get_deck_overview', deckId: DECK }) as DeckOverview
 
-    expect(overview).toEqual(await service.getDeckOverview(DECK))
     expect(overview.stages.map(stage => stage.id)).toEqual(['stage1', 'stage2'])
     expect(overview.maxTotalScore).toBe(15)
     // Derived, not stored: two attempts on the first card, one failed on the second.
-    expect(overview.metrics).toEqual({
-      practiced: 1,
-      averageWaitMs: 2_000,
-      recentAverageScore: 7.5,
-    })
+    expect(overview.metrics).toEqual({ practiced: 1, recentAverageScore: 7.5 })
     expect(overview.scenarios).toHaveLength(2)
     expect(overview.scenarios[0]).toMatchObject({
       id: SCENARIO,
       attempts: 2,
       completed: 2,
       latestScore: 3,
-      latestWaitMs: 3_000,
     })
     expect(overview.scenarios[1]).toMatchObject({
       id: 'sc-02-challenge-assumption',
       attempts: 1,
       completed: 0,
-      latestWaitMs: 2_000,
     })
     expect(overview.archived).toEqual([])
     expect(overview.warnings).toEqual([])
+
+    // The view's own read keeps the wait metrics the projection drops.
+    const fromView = await service.getDeckOverview(DECK)
+    expect(fromView?.metrics.averageWaitMs).toBe(2_000)
+    expect(fromView?.scenarios[0]?.latestWaitMs).toBe(3_000)
+    expect(fromView?.scenarios[1]?.latestWaitMs).toBe(2_000)
+  })
+
+  it('never returns the wait metrics to an Agent, while the view keeps them', async () => {
+    const seed = [
+      scoredAttempt('attempt-1', '2026-01-01T01:00:00.000Z', 1_800, 12),
+      storedAttempt({
+        id: 'attempt-2',
+        scenarioId: 'sc-02-challenge-assumption',
+        status: 'failed',
+        waitTimeMs: 2_400,
+        createdAt: '2026-01-01T02:00:00.000Z',
+      }),
+    ]
+    const { service, tool } = await mount(seed)
+    const coach = { id: 'coach-attempt-1' }
+
+    const fromCoach = await callTool(tool, { action: 'get_deck_overview', deckId: DECK }, coach) as DeckOverview
+    const fromOuter = await callTool(tool, { action: 'get_deck_overview', deckId: DECK }) as DeckOverview
+
+    // A Coach Session and the outer host Agent read the same overview, and
+    // neither receives the wait evidence the coach must not judge by.
+    for (const overview of [fromCoach, fromOuter]) {
+      expect(overview.metrics).not.toHaveProperty('averageWaitMs')
+      for (const row of overview.scenarios) expect(row).not.toHaveProperty('latestWaitMs')
+      expect(JSON.stringify(overview)).not.toMatch(/averageWaitMs|latestWaitMs/u)
+    }
+    // The view's own `@Remote` read is untouched: the tree renders those metrics.
+    const fromView = await service.getDeckOverview(DECK)
+    expect(fromView?.metrics.averageWaitMs).toBe(1_800)
+    expect(fromView?.scenarios.map(row => row.latestWaitMs)).toEqual([1_800, 2_400])
   })
 
   it('reads one Scenario Card exactly like the view, including ids it does not hold', async () => {
@@ -256,7 +286,8 @@ describe('gd_practice read actions', () => {
     expect(bounded.attempts).toHaveLength(20)
     expect(bounded.truncated).toBe(true)
     // The rows are the view's own listing, in its order, cut no further.
-    expect(bounded.attempts).toEqual(await service.listAttempts(DECK))
+    expect(bounded.attempts.map(attempt => attempt.id))
+      .toEqual((await service.listAttempts(DECK)).map(attempt => attempt.id))
     expect(bounded.attempts[0]?.id).toBe('attempt-24')
     expect(page.attempts.map(attempt => attempt.id)).toEqual([
       'attempt-24', 'attempt-23', 'attempt-22', 'attempt-21', 'attempt-20',
@@ -264,13 +295,53 @@ describe('gd_practice read actions', () => {
     expect(page.truncated).toBe(true)
   })
 
-  it('cold-reads one attempt exactly like the view, without waking a Coach Agent', async () => {
+  it('cold-reads one attempt like the view, without waking a Coach Agent', async () => {
     const { service, tool } = await mount([scoredAttempt('attempt-1', '2026-01-01T01:00:00.000Z', 1_000, 12)])
 
-    const fromTool = await callTool(tool, { action: 'get_attempt_detail', attemptId: 'attempt-1' })
+    const fromTool = await callTool(tool, { action: 'get_attempt_detail', attemptId: 'attempt-1' }) as {
+      attempt: DrillAttempt
+      followUps: unknown[]
+    }
+    const fromView = await service.getAttemptDetail('attempt-1')
 
-    expect(fromTool).toEqual(await service.getAttemptDetail('attempt-1'))
+    expect(fromTool.followUps).toEqual(fromView?.followUps)
+    expect(fromTool.attempt.id).toBe(fromView?.attempt.id)
+    expect(fromTool.attempt.evaluation).toEqual(fromView?.attempt.evaluation)
     expect(await callTool(tool, { action: 'get_attempt_detail', attemptId: 'missing' })).toBeNull()
+  })
+
+  it('never returns the learner\'s timings to an Agent, while the view keeps them', async () => {
+    const timed = scoredAttempt('attempt-1', '2026-01-01T01:00:00.000Z', 1_800, 12)
+    timed.comprehensionTimeMs = 12_345
+    timed.speakingTimeMs = 42_000
+    const { service, tool } = await mount([timed])
+    const coach = { id: 'coach-attempt-1' }
+
+    const listed = await callTool(tool, { action: 'list_attempts', deckId: DECK }) as {
+      attempts: Array<Record<string, unknown>>
+    }
+    const coachDetail = await callTool(tool, { action: 'get_attempt_detail', attemptId: 'attempt-1' }, coach) as {
+      attempt: Record<string, unknown>
+    }
+    const outerDetail = await callTool(tool, { action: 'get_attempt_detail', attemptId: 'attempt-1' }) as {
+      attempt: Record<string, unknown>
+    }
+    const noted = await callTool(tool, { action: 'update_attempt_note', attemptId: 'attempt-1', note: 'Keep me.' }, coach) as
+      Record<string, unknown>
+
+    // A Coach Session and the outer host Agent read through the same projection.
+    for (const row of [listed.attempts[0], coachDetail.attempt, outerDetail.attempt, noted]) {
+      expect(row).toBeDefined()
+      expect(row).not.toHaveProperty('waitTimeMs')
+      expect(row).not.toHaveProperty('speakingTimeMs')
+      expect(row).not.toHaveProperty('comprehensionTimeMs')
+    }
+    // The view's own `@Remote` read is untouched: it renders those timings.
+    const fromView = await service.getAttemptDetail('attempt-1')
+    expect(fromView?.attempt.waitTimeMs).toBe(1_800)
+    expect(fromView?.attempt.speakingTimeMs).toBe(42_000)
+    expect(fromView?.attempt.comprehensionTimeMs).toBe(12_345)
+    expect((await service.listAttempts(DECK))[0]).toMatchObject({ waitTimeMs: 1_800, speakingTimeMs: 42_000 })
   })
 
   it('bounds one source excerpt at 2000 characters and flags the cut', async () => {
@@ -325,9 +396,10 @@ describe('gd_practice read actions', () => {
 
     // The tool and the tree read different projections of the same records; the
     // numbers a learner sees and an Agent reports must not drift apart.
+    const fromView = await service.getDeckOverview(DECK)
     expect(overview.metrics.practiced).toBe(tree.overview.practiced)
-    expect(overview.metrics.averageWaitMs).toBe(tree.overview.averageWaitMs)
     expect(overview.metrics.recentAverageScore).toBe(tree.overview.recentAverageScore)
+    expect(fromView?.metrics.averageWaitMs).toBe(tree.overview.averageWaitMs)
     expect(overview.scenarios.map(row => row.id)).toEqual(tree.visible.map(row => row.ref.id))
   })
 
@@ -353,7 +425,7 @@ describe('gd_practice read actions', () => {
       { scenarioId: 'sc-removed-new', title: 'Removed scenario', attempts: 2 },
       { scenarioId: 'sc-removed-old', title: 'Removed scenario', attempts: 1 },
     ])
-    expect(overview).toEqual(await service.getDeckOverview(DECK))
+    expect((await service.getDeckOverview(DECK))?.archived).toEqual(overview.archived)
   })
 
 describe('gd_practice note writes and authority', () => {
@@ -361,11 +433,12 @@ describe('gd_practice note writes and authority', () => {
     const { service, tool } = await mount([scoredAttempt('attempt-1', '2026-01-01T01:00:00.000Z', 1_000, 12)])
     const note = 'Anchor the swap case on substation headroom.'
 
-    const fromTool = await callTool(tool, { action: 'update_attempt_note', attemptId: 'attempt-1', note })
+    const fromTool = await callTool(tool, { action: 'update_attempt_note', attemptId: 'attempt-1', note }) as DrillAttempt
     const fromRemote = await service.updateAttemptNote('attempt-1', note)
 
-    expect(fromTool).toEqual(fromRemote)
-    expect((fromTool as DrillAttempt).userNote).toBe(note)
+    expect(fromTool.id).toBe(fromRemote.id)
+    expect(fromTool.userNote).toBe(note)
+    expect(fromRemote.userNote).toBe(note)
     // The write is in storage, which is what the view re-reads after its own call.
     expect((await service.getAttemptDetail('attempt-1'))?.attempt.userNote).toBe(note)
 
@@ -406,8 +479,12 @@ describe('gd_practice note writes and authority', () => {
     // Reading stays open: the Coach Agent is the one asked to coach this attempt.
     const catalog = await callTool(tool, { action: 'list_decks' }, ownCoach) as DeckCatalog
     expect(catalog.decks.map(deck => deck.id)).toEqual([DECK])
-    expect(await callTool(tool, { action: 'get_attempt_detail', attemptId: 'attempt-2' }, ownCoach))
-      .toEqual(await service.getAttemptDetail('attempt-2'))
+    const otherDetail = await callTool(tool, { action: 'get_attempt_detail', attemptId: 'attempt-2' }, ownCoach) as {
+      attempt: { id: string }
+      followUps: unknown[]
+    }
+    expect(otherDetail.attempt.id).toBe('attempt-2')
+    expect(otherDetail.followUps).toEqual([])
 
     const own = await callTool(tool, { action: 'update_attempt_note', attemptId: 'attempt-1', note: 'My line to reuse.' }, ownCoach)
     expect((own as DrillAttempt).userNote).toBe('My line to reuse.')

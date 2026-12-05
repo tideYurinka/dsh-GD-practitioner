@@ -141,7 +141,7 @@ class FollowFeed {
 
 /** Port recording every follow-up interaction the view makes. */
 interface FollowPort extends GdPracticePort {
-  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string }>
+  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string | undefined }>
   /** Attempt ids the cold read was asked for. */
   details: string[]
   notes: Array<{ attemptId: string; note: string }>
@@ -172,7 +172,7 @@ function fixturePort(
     listDecks: () => ok(catalog),
     reloadDecks: () => ok(catalog),
     getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
-    getVoicePreference: () => ok({ providerId: null }),
+    getPreferences: () => ok({ speechProviderId: null, defaultWpm: 150 }),
     submitDrillAttempt: (deckId, submission, parentSessionId) => {
       port.submissions.push({ deckId, submission, parentSessionId })
       counter += 1

@@ -15,6 +15,7 @@ import type {
   ScenarioDetail,
   SourceEntryView,
 } from '../shared/contract.js'
+import { messageOf } from '../shared/error-text.js'
 import {
   a4SheetSchema,
   describeValidationError,
@@ -67,10 +68,6 @@ function containsCjk(card: ScenarioCard): boolean {
 
 function toDisplayPath(...parts: string[]): string {
   return parts.join('/')
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** List a directory, treating a missing or unreadable directory as empty. */

@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { AttemptDetail, FollowUpMessage } from '../../shared/contract.js'
+import { messageOf } from '../../shared/error-text.js'
 import type { GdPracticePort } from '../remote-port.js'
 
 /** How one follow-up stream ended. */
@@ -30,10 +31,6 @@ export interface FollowUpState {
   savingNote: boolean
   send(question: string, onDelta: (text: string) => void): Promise<FollowUpOutcome>
   saveNote(note: string): Promise<void>
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**

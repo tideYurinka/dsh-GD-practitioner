@@ -65,6 +65,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   await ctx.plugin(GdPracticeService, {
     decksRoot: config.decksRoot,
     speechProviderId: config.speechProviderId,
+    defaultWpm: config.defaultWpm,
     store,
     coach: {
       ...config.coachModel === undefined ? {} : { model: config.coachModel },

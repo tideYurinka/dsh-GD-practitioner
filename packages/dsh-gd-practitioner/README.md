@@ -22,6 +22,11 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
   it is left; a 16x16 pie icon per row scaled against the deck's own rubric maximum; reverse-chronological
   attempt rows with timings, score/status badges, and a confirmation-guarded delete; and a collapsible
   archived group for attempts whose scenario YAML left the deck.
+- Opens any stored attempt — archived included — as a cold replay in the right pane: its frozen wait
+  and speaking times, the answer it kept, its Turn 1 verdict, the prior follow-up conversation, and
+  its review note. Selecting an attempt only reads it; the Coach Session resumes on the first
+  question the learner actually sends. **Re-drill** starts a fresh drill of that card, and switching
+  cards leaves the replay for the live one.
 - Keeps concurrent views in step through the `listAttempts` listing and the `followStore` stream (new
   attempts, settled reviews, notes, deletions, deck reloads) while timers, reveal progress, and
   microphone recording stay inside their own tab.
@@ -31,8 +36,9 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
   prefix and zeroes the wait; `waiting` colour-codes the response latency (<=2 s green, 2–4 s amber,
   >4 s red); `speaking` focuses the response box, times the answer and auto-stops at 120 s.
   `Enter` submits, `Shift+Enter` inserts a newline, `Esc` blurs, and `ArrowLeft`/`ArrowRight`
-  navigate the tree except while an attempt is in flight.
-- Persists every submitted turn as a Drill Attempt in the `gd-practitioner` storage domain (one
+  navigate the tree except while an attempt is in flight. A browser with no stored pace starts at the
+  row's `defaultWpm`.
+- Persists every submitted turn as a Drill Attempt in the `gd_practitioner` storage domain (one
   `attempts` table) with an immutable `scenarioSnapshot` and its timings, then streams the Coach
   Agent's review into the pane from a dedicated `origin: 'subagent'` Session — never into the outer
   Chat tab. A trailing fenced `json` block is stripped while it streams, and a missing or malformed
@@ -91,7 +97,7 @@ The bundle inserts one plugin row, `gd-practitioner`. Its validated `Config`:
 | `coachModel` | – | Explicit Coach Agent model route; omitted, the Coach inherits the host session route. |
 | `coachCommentLanguage` | `zh-en` | Language of Coach Agent commentary. |
 | `speechProviderId` | – | Default speech provider; the strip's own selection wins while set. Otherwise `sensevoice-local`, then DSH's selection. |
-| `defaultWpm` | `150` | Default Speaking Card reveal pace (120, 150, or 180). |
+| `defaultWpm` | `150` | Default Speaking Card reveal pace (120, 150, or 180); a browser with no stored pace starts here. |
 
 ## Development
 
@@ -105,7 +111,7 @@ pnpm build         # emits lib/host.js and lib/client.js, then verifies both art
 `pnpm build` must run before installing the bundle, because `lib/` is a build artifact.
 
 The Host half exposes `GdPracticeService` (`gdPractice` Remote namespace) with `listDecks`,
-`reloadDecks`, `getScenarioDetail`, `getDeckOverview`, `getSourceExcerpt`, `getVoicePreference`,
+`reloadDecks`, `getScenarioDetail`, `getDeckOverview`, `getSourceExcerpt`, `getPreferences`,
 `submitDrillAttempt`, `retryDrillAttempt`, `listAttempts`, `deleteDrillAttempt`,
 `getAttemptDetail`, `releaseAttemptHandle`, `updateAttemptNote`, and the
 `@Remote({ mode: 'stream' })` methods `followAttemptStream`, `followStore`, and `sendFollowUp`. Decks stay read-only on disk; attempts
@@ -120,16 +126,21 @@ the gateway checks against the Host methods.
 
 `src/host/tool.ts` registers the one Agent-facing tool, `gd_practice`. Its actions call the same
 service methods the view calls (one operation, two callers), so an Agent reads the same decks,
-excerpts, attempts, and failure reasons the view shows. The notes a caller can write stay scoped: a
-Coach Session may update only the attempt it is coaching, and `reload_decks` is reserved for the
-outer host Agent, while submitting, retrying, following up, releasing a handle, and deleting stay
-user-only and are absent from the tool. `src/shared/attempt-history.ts` holds the attempt-derived
-history and metrics both the tree and the deck overview read, so their numbers cannot drift.
+excerpts, attempts, overview, and failure reasons the view shows. The notes a caller can write stay
+scoped: a Coach Session may update only the attempt it is coaching, and `reload_decks` is reserved
+for the outer host Agent, while submitting, retrying, following up, releasing a handle, and deleting
+stay user-only and are absent from the tool. `src/host/agent-projection.ts` is what every attempt and
+every deck overview crossing that boundary becomes: the learner's wait, speaking, and comprehension
+times — including the overview's per-scenario and average wait — are dropped there, so no Agent ever
+receives them, while the view's `@Remote` reads keep them.
+`src/shared/attempt-history.ts` holds the attempt-derived history and metrics both the tree and the
+deck overview read, so their numbers cannot drift.
 
 `src/host/follow-up.ts` owns cold playback, lazy Session resume, the per-attempt re-entry guard, and
 the note update; `src/host/session-read.ts` reads a stored Session log without making it live. On the
-browser side, `src/client/review/use-follow-up.ts` drives those calls and `FollowUpPanel.tsx` renders
-the verdict, conversation, draft, and note.
+browser side, `src/client/review/use-follow-up.ts` drives those calls, `FollowUpPanel.tsx` renders
+the verdict, conversation, draft, and note, and `AttemptPlaybackPanel.tsx` replays a stored attempt
+through that same panel.
 
 `src/client/speech/speech-port.ts` is a narrow view of `ctx.remote.speech` (`follow`, `configure`,
 `prepare`, `transcribe`), and `src/client/voice/` holds everything else voice-shaped: the browser

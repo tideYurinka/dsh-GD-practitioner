@@ -22,6 +22,7 @@ async function mount(): Promise<void> {
   ctx.provide('fs', testFileSystem(workspace.base))
   await ctx.plugin(GdPracticeService, {
     decksRoot: 'local-prep',
+    defaultWpm: 150,
     store: await AttemptStore.open(memoryFacility()),
     coach: { commentLanguage: 'en' },
   })
@@ -47,7 +48,7 @@ describe('Scenario Drill host service', () => {
       'getScenarioDetail',
       'getDeckOverview',
       'getSourceExcerpt',
-      'getVoicePreference',
+      'getPreferences',
       'submitDrillAttempt',
       'retryDrillAttempt',
       'followAttemptStream',
@@ -61,20 +62,21 @@ describe('Scenario Drill host service', () => {
     ])
   })
 
-  it('relays the configured speech provider to the Client voice preflight', async () => {
-    expect(await service.getVoicePreference()).toEqual({ providerId: null })
+  it('relays the row\'s speech provider and default pace to the Client preflight', async () => {
+    expect(await service.getPreferences()).toEqual({ speechProviderId: null, defaultWpm: 150 })
 
     ctx = new Context()
     ctx.provide('fs', testFileSystem(workspace.base))
     await ctx.plugin(GdPracticeService, {
       decksRoot: 'local-prep',
       speechProviderId: 'cloud-whisper',
+      defaultWpm: 180,
       store: await AttemptStore.open(memoryFacility()),
       coach: { commentLanguage: 'en' },
     })
     const configured = ctx.get('gdPractice') as GdPracticeService
 
-    expect(await configured.getVoicePreference()).toEqual({ providerId: 'cloud-whisper' })
+    expect(await configured.getPreferences()).toEqual({ speechProviderId: 'cloud-whisper', defaultWpm: 180 })
   })
 
   it('lists the fixture decks with their stages and scenario rows', async () => {
@@ -123,6 +125,7 @@ describe('Scenario Drill host service', () => {
     ctx.provide('fs', testFileSystem(workspace.base))
     await ctx.plugin(GdPracticeService, {
       decksRoot: 'local-prep-missing',
+      defaultWpm: 150,
       store: await AttemptStore.open(memoryFacility()),
       coach: { commentLanguage: 'en' },
     })
@@ -175,6 +178,7 @@ describe('Scenario Drill plugin row', () => {
     expect(calls[0]?.plugin).toBe(GdPracticeService)
     expect(calls[0]?.config).toMatchObject({
       decksRoot: 'exam-decks',
+      defaultWpm: 150,
       coach: { commentLanguage: 'en' },
     })
     // The row ships the Agent tool that calls the very same service.

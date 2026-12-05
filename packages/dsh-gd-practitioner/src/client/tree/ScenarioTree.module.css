@@ -269,6 +269,26 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+.attemptOpen {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.attemptOpen[aria-current='true'] {
+  color: var(--dsw-alias-label-primary-bluish);
+}
+
 .attemptStamp {
   flex: none;
   color: var(--dsw-alias-label-tertiary);

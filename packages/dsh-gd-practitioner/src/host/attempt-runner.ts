@@ -19,6 +19,7 @@ import type {
   DrillSubmissionInput,
   ScenarioDetail,
 } from '../shared/contract.js'
+import { messageOf } from '../shared/error-text.js'
 import type { AttemptStore } from './attempt-store.js'
 import { ChangeSignal } from './change-signal.js'
 import type { CoachConfig } from './coach-config.js'
@@ -259,10 +260,6 @@ export function installCoachScope(agentCtx: CoachSetupContext, systemPrompt: str
   )
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** One user-role prompt message with a fresh identity. */
 export function userMessage(text: string): CoachUserMessage {
   return {
@@ -336,46 +333,43 @@ export function watchCoachTurn(
 }
 
 /**
+ * The route fields a Coach Session accepts, with absent values left absent.
+ * @param route - a configured, inherited, or default route.
+ * @returns the per-Session options, or `undefined` when the route is incomplete.
+ */
+function routeOptions(route: CoachAgentOptions | undefined): CoachCreateOptions['agentOptions'] {
+  if (route?.provider === undefined || route.model === undefined) return undefined
+  return {
+    provider: route.provider,
+    model: route.model,
+    ...route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort },
+    ...route.maxTokens === undefined ? {} : { maxTokens: route.maxTokens },
+  }
+}
+
+/**
  * The Coach's model route: the configured one verbatim, otherwise the route of
  * the outer host Session, reasoning effort untouched.
  * @param ctx - Host context carrying `agentDefaultModel` as the last fallback.
  * @param coach - route configuration from the plugin row.
  * @param agents - live registry, whose Session options may supply the route.
- * @param parentSessionId - outer host Session the attempt came from; empty when unknown.
+ * @param parentSessionId - outer host Session the attempt came from, when known.
  * @returns the per-Session agent options, or `undefined` to accept the default.
  */
 export function coachAgentOptions(
   ctx: Context,
   coach: CoachConfig,
   agents: CoachAgents,
-  parentSessionId: string,
+  parentSessionId: string | undefined,
 ): CoachCreateOptions['agentOptions'] {
-  const configured = coach.model
-  if (configured !== undefined) {
-    return {
-      provider: configured.provider,
-      model: configured.model,
-      ...configured.reasoningEffort === undefined ? {} : { reasoningEffort: configured.reasoningEffort },
-      ...configured.maxTokens === undefined ? {} : { maxTokens: configured.maxTokens },
-    }
-  }
-  const outer = parentSessionId === '' ? undefined : agents.get(parentSessionId)?.options
-  if (outer?.provider !== undefined && outer.model !== undefined) {
-    return {
-      provider: outer.provider,
-      model: outer.model,
-      ...outer.reasoningEffort === undefined ? {} : { reasoningEffort: outer.reasoningEffort },
-      ...outer.maxTokens === undefined ? {} : { maxTokens: outer.maxTokens },
-    }
+  if (coach.model !== undefined) return routeOptions(coach.model)
+  const inherited = parentSessionId === undefined ? undefined : agents.get(parentSessionId)?.options
+  if (inherited !== undefined) {
+    const routed = routeOptions(inherited)
+    if (routed !== undefined) return routed
   }
   const defaults = ctx.get('agentDefaultModel') as AgentDefaultModel | undefined
-  if (defaults === undefined) return undefined
-  const selected = defaults.currentSelection()
-  return {
-    provider: selected.provider,
-    model: selected.model,
-    ...selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort },
-  }
+  return routeOptions(defaults?.currentSelection())
 }
 
 /**
@@ -397,10 +391,10 @@ export class AttemptRunner {
    * Persist one answered turn and start its evaluation.
    * @param deckId - deck the Scenario Card belongs to.
    * @param submission - the finished turn, including the timings it is persisted with.
-   * @param parentSessionId - outer host Session the attempt was submitted from.
+   * @param parentSessionId - outer host Session the attempt was submitted from, when known.
    * @returns the stored attempt, already in `submitting`.
    */
-  async submit(deckId: string, submission: DrillSubmissionInput, parentSessionId: string): Promise<DrillAttempt> {
+  async submit(deckId: string, submission: DrillSubmissionInput, parentSessionId?: string): Promise<DrillAttempt> {
     const loaded = this.deps.scenario(deckId, submission.scenarioId)
     if (loaded === undefined) {
       throw new Error(`unknown scenario ${deckId}/${submission.scenarioId}`)
@@ -418,7 +412,7 @@ export class AttemptRunner {
       id: randomUUID(),
       deckId,
       scenarioId: submission.scenarioId,
-      parentSessionId,
+      ...parentSessionId === undefined ? {} : { parentSessionId },
       scenarioSnapshot: snapshot,
       status: 'submitting',
       createdAt: stamp,
@@ -574,7 +568,7 @@ export class AttemptRunner {
   ): void {
     installCoachScope(agentCtx, systemPrompt)
 
-    watchCoachTurn(agent, attempt.sessionId, {
+    const stopTurn = watchCoachTurn(agent, attempt.sessionId, {
       onDelta: text => run.push(text),
       onTurnEnd: reason => {
         const handle = handleRef.handle
@@ -584,6 +578,9 @@ export class AttemptRunner {
         })
       },
     })
+    // The agent scope owns the subscription: disposing the Coach Agent also
+    // releases both listeners, whichever path tears the Session down.
+    agentCtx.effect?.(() => stopTurn, 'gd-practitioner: coach turn events')
   }
 
   /** Persist the settled review and release the Coach Agent handle. */
@@ -656,11 +653,11 @@ export class AttemptRunner {
   }
 
   /** The Coach Session's durable lineage and directory facts. */
-  private sessionMeta(parentSessionId: string): CoachCreateOptions['meta'] {
+  private sessionMeta(parentSessionId: string | undefined): CoachCreateOptions['meta'] {
     const directory = this.ctx.get('workingDirectory') as WorkingDirectoryFacts | undefined
     return {
       ...directory === undefined ? {} : { cwd: directory.defaultDirectory },
-      ...parentSessionId === '' ? {} : { parentSession: parentSessionId },
+      ...parentSessionId === undefined ? {} : { parentSession: parentSessionId },
       origin: 'subagent',
     }
   }
@@ -669,7 +666,7 @@ export class AttemptRunner {
    * The Coach's model route: the configured one verbatim, otherwise the route
    * of the Session the attempt came from, reasoning effort untouched.
    */
-  private agentOptions(parentSessionId: string): CoachCreateOptions['agentOptions'] {
+  private agentOptions(parentSessionId: string | undefined): CoachCreateOptions['agentOptions'] {
     return coachAgentOptions(this.ctx, this.deps.coach, this.agents(), parentSessionId)
   }
 

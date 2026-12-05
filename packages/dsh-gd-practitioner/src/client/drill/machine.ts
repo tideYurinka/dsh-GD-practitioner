@@ -8,9 +8,9 @@
  * `waiting` → `speaking` → `evaluating`), the voice turn's extra legs
  * (`transcribing` → `editing`) where the recognized transcript is reviewed
  * before submission, and the post-review follow-up loop (`follow_up_ready` →
- * `follow_up_recording` → `follow_up_draft` → `follow_up_streaming`). Timers
- * freeze the moment a recording ends, so recognition latency never counts as
- * speaking time.
+ * `follow_up_recording` → `follow_up_draft` → `follow_up_streaming`). A failed
+ * evaluation holds in `failed` until it is retried. Timers freeze the moment a
+ * recording ends, so recognition latency never counts as speaking time.
  */
 
 /**
@@ -31,7 +31,7 @@ export const DRILL_CONSTANTS = {
   MAX_FOLLOWUP_MS: 60_000,
 } as const
 
-/** Every phase the drill can be in; this ticket drives the first four. */
+/** Every phase the drill can be in: the keyboard turn, its voice legs, a failed review, and the follow-up loop. */
 export type DrillPhase =
   | 'comprehending'
   | 'revealing'
@@ -216,7 +216,7 @@ export function isFollowUpPhase(phase: DrillPhase): boolean {
 }
 
 /** Wait-latency band: the faster the reaction, the greener the timer. */
-export function waitBand(ms: number): TimerBand {
+export function waitLatencyBand(ms: number): TimerBand {
   if (ms <= 2_000) return 'green'
   if (ms <= 4_000) return 'amber'
   return 'red'
@@ -230,9 +230,9 @@ export function speakingBand(ms: number): TimerBand {
   return 'red'
 }
 
-/** One decimal place, so the timer is steady at a 100 ms tick. */
+/** One decimal place, so the timer is steady at a 100 ms tick; the locale owns the unit. */
 export function formatSeconds(ms: number): string {
-  return `${(ms / 1000).toFixed(1)}s`
+  return (ms / 1000).toFixed(1)
 }
 
 /** Create the drill for one scenario card, entered at `now`. */
@@ -271,23 +271,12 @@ export function reduceDrill(state: DrillState, action: DrillAction): DrillState 
 
     case 'redrill':
       // The same card starts over; the Host appends a brand-new attempt on submit.
-      return {
-        ...state,
-        phase: 'comprehending',
-        phaseEnteredAt: action.now,
-        comprehensionTimeMs: 0,
-        revealedWordCount: 0,
-        waitTimeMs: 0,
-        speakingTimeMs: 0,
-        interruptedEarly: false,
-        submission: null,
-        notice: null,
-        transcript: '',
-        transcriptError: null,
-        followUpDraft: '',
-        followUpReply: '',
-        followUpError: null,
-      }
+      return createDrillState({
+        scenarioId: state.scenarioId,
+        latestTurnText: state.latestTurnText,
+        wpm: state.wpm,
+        now: action.now,
+      })
 
     case 'finishComprehending': {
       if (state.phase !== 'comprehending') return state

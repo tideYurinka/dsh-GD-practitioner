@@ -8,7 +8,7 @@ import {
   revealDelayMs,
   revealedText,
   speakingBand,
-  waitBand,
+  waitLatencyBand,
   type DrillState,
 } from '../src/client/drill/machine.js'
 
@@ -136,7 +136,7 @@ describe('Scenario Drill machine', () => {
   })
 
   it('maps wait and speaking durations onto the documented colour bands', () => {
-    expect([0, 2_000, 2_001, 4_000, 4_001].map(waitBand)).toEqual([
+    expect([0, 2_000, 2_001, 4_000, 4_001].map(waitLatencyBand)).toEqual([
       'green',
       'green',
       'amber',
@@ -155,8 +155,9 @@ describe('Scenario Drill machine', () => {
     ])
   })
 
-  it('formats tenths of a second like the monospace timer', () => {
-    expect([0, 1_240, 59_990, 120_000].map(formatSeconds)).toEqual(['0.0s', '1.2s', '60.0s', '120.0s'])
+  it('formats tenths of a second for the locale to unit', () => {
+    // The unit lives in the locale template, so this stays a pure number.
+    expect([0, 1_240, 59_990, 120_000].map(formatSeconds)).toEqual(['0.0', '1.2', '60.0', '120.0'])
   })
 
   it('hands the finished turn to the submission port with its timings', () => {

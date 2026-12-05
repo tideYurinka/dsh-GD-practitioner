@@ -85,10 +85,12 @@ export interface DeckCatalog {
   warnings: DeckLoadWarning[]
 }
 
-/** Host-side voice preference the view probes once per mount. */
-export interface VoicePreference {
+/** Host-side practice preferences the view probes once per mount. */
+export interface PracticePreferences {
   /** Provider id from the plugin row's `speechProviderId`; `null` when unset. */
-  providerId: string | null
+  speechProviderId: string | null
+  /** Default Speaking Card reveal pace of the plugin row, in words per minute. */
+  defaultWpm: number
 }
 
 /** One discussion turn as authored in the YAML. */
@@ -244,7 +246,7 @@ export interface DrillAttempt {
   deckId: string
   scenarioId: string
   /** Outer host Session the attempt was submitted from; provenance only. */
-  parentSessionId: string
+  parentSessionId?: string
   scenarioSnapshot: DrillAttemptSnapshot
   status: DrillAttemptStatus
   failureReason?: string

@@ -34,7 +34,8 @@ export interface FollowUpPanelProps {
   onSend: () => void
   onClearDraft: () => void
   onSaveNote: (note: string) => void
-  onRedrill: () => void
+  /** Absent for an archived attempt, whose Scenario Card is no longer on disk. */
+  onRedrill?: (() => void) | undefined
 }
 
 /** One conversation row, keyed by position because follow-ups carry no ids. */
@@ -207,9 +208,13 @@ export function FollowUpPanel({
         </button>
       </section>
 
-      <button type="button" className={styles.secondary} data-testid="gd-redrill" onClick={onRedrill}>
-        {t('followUp.redrill')}
-      </button>
+      {onRedrill === undefined
+        ? null
+        : (
+          <button type="button" className={styles.secondary} data-testid="gd-redrill" onClick={onRedrill}>
+            {t('followUp.redrill')}
+          </button>
+        )}
     </section>
   )
 }

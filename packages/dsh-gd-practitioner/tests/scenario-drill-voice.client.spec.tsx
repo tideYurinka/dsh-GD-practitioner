@@ -32,12 +32,12 @@ function translator(locale: 'en' | 'zh'): DrillTranslate {
 const ok = <T,>(value: T): Promise<RemoteResultLike<T>> => Promise.resolve({ ok: true, value })
 
 /** The attempt record the fake Host hands back once a turn has been stored. */
-function storedAttempt(deckId: string, submission: DrillSubmissionInput, parentSessionId: string): DrillAttempt {
+function storedAttempt(deckId: string, submission: DrillSubmissionInput, parentSessionId?: string): DrillAttempt {
   return {
     id: 'voice-attempt',
     deckId,
     scenarioId: submission.scenarioId,
-    parentSessionId,
+    ...parentSessionId === undefined ? {} : { parentSessionId },
     scenarioSnapshot: {
       title: '',
       stage: '',
@@ -62,7 +62,7 @@ function storedAttempt(deckId: string, submission: DrillSubmissionInput, parentS
 
 /** Port that records every turn the view persists, so the voice payload stays inspectable. */
 interface VoiceFixturePort extends GdPracticePort {
-  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string }>
+  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string | undefined }>
 }
 
 function fixturePort(
@@ -75,7 +75,7 @@ function fixturePort(
     listDecks: () => ok(catalog),
     reloadDecks: () => ok(catalog),
     getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
-    getVoicePreference: () => ok({ providerId: configured }),
+    getPreferences: () => ok({ speechProviderId: configured, defaultWpm: 150 }),
     submitDrillAttempt: (deckId, submission, parentSessionId) => {
       port.submissions.push({ deckId, submission, parentSessionId })
       return ok(storedAttempt(deckId, submission, parentSessionId))
@@ -86,12 +86,12 @@ function fixturePort(
     deleteDrillAttempt: () => ok(false),
     followStore: () => (async function* empty() { /* no history stream in the voice tests */ })(),
     getAttemptDetail: (attemptId): Promise<RemoteResultLike<AttemptDetail | null>> =>
-      ok({ attempt: { ...storedAttempt('sample-deck', {} as DrillSubmissionInput, ''), id: attemptId }, followUps: [] }),
+      ok({ attempt: { ...storedAttempt('sample-deck', {} as DrillSubmissionInput), id: attemptId }, followUps: [] }),
     sendFollowUp: (): AsyncIterable<FollowUpStreamEvent> =>
       (async function* empty() { /* no follow-up in the voice tests */ })(),
     releaseAttemptHandle: () => ok(undefined),
     updateAttemptNote: (attemptId, note) => ok({
-      ...storedAttempt('sample-deck', {} as DrillSubmissionInput, ''),
+      ...storedAttempt('sample-deck', {} as DrillSubmissionInput),
       id: attemptId,
       userNote: note,
     }),

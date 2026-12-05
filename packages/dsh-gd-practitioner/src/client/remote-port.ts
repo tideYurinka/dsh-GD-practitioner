@@ -12,8 +12,8 @@ import type {
   DrillStoreEvent,
   DrillSubmissionInput,
   FollowUpStreamEvent,
+  PracticePreferences,
   ScenarioDetail,
-  VoicePreference,
 } from '../shared/contract.js'
 
 /** Failure a Remote call settles with. */
@@ -31,11 +31,11 @@ export interface GdPracticePort {
   listDecks(): Promise<RemoteResultLike<DeckCatalog>>
   reloadDecks(): Promise<RemoteResultLike<DeckCatalog>>
   getScenarioDetail(deckId: string, scenarioId: string): Promise<RemoteResultLike<ScenarioDetail | null>>
-  getVoicePreference(): Promise<RemoteResultLike<VoicePreference>>
+  getPreferences(): Promise<RemoteResultLike<PracticePreferences>>
   submitDrillAttempt(
     deckId: string,
     submission: DrillSubmissionInput,
-    parentSessionId: string,
+    parentSessionId: string | undefined,
   ): Promise<RemoteResultLike<DrillAttempt>>
   retryDrillAttempt(attemptId: string): Promise<RemoteResultLike<DrillAttempt>>
   /** Follow one attempt's review; dropping the signal never stops the Host's evaluation. */
@@ -69,7 +69,7 @@ export function resolveGdPracticePort(remote: unknown): GdPracticePort | undefin
   const complete = typeof candidate.listDecks === 'function'
     && typeof candidate.reloadDecks === 'function'
     && typeof candidate.getScenarioDetail === 'function'
-    && typeof candidate.getVoicePreference === 'function'
+    && typeof candidate.getPreferences === 'function'
     && typeof candidate.submitDrillAttempt === 'function'
     && typeof candidate.retryDrillAttempt === 'function'
     && typeof candidate.followAttemptStream === 'function'

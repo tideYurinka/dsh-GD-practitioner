@@ -50,7 +50,7 @@ import {
   revealDelayMs,
   speakingBand,
   toDrillWpm,
-  waitBand,
+  waitLatencyBand,
   type DrillAction,
   type DrillNotice,
   type DrillPhase,
@@ -168,7 +168,7 @@ function timerFace(phase: DrillPhase, waitTimeMs: number, speakingTimeMs: number
   ms: number
   band: TimerBand
 } {
-  if (phase === 'waiting') return { ms: waitTimeMs, band: waitBand(waitTimeMs) }
+  if (phase === 'waiting') return { ms: waitTimeMs, band: waitLatencyBand(waitTimeMs) }
   // Recognition and review keep the frozen speaking length on screen.
   if (phase === 'speaking' || phase === 'transcribing' || phase === 'editing') {
     return { ms: speakingTimeMs, band: speakingBand(speakingTimeMs) }
@@ -871,7 +871,7 @@ export function DrillWorkspace({
         </div>
         <div className={styles.timerCenter}>
           <span className={styles.timer} data-testid="gd-timer" data-band={timer.band}>
-            {formatSeconds(timer.ms)}
+            {t('timer.value', { seconds: formatSeconds(timer.ms) })}
           </span>
           {frozenWaitVisible
             ? (

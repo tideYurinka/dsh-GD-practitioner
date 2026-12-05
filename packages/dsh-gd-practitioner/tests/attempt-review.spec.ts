@@ -66,6 +66,7 @@ async function mount(options: {
   })
   await ctx.plugin(GdPracticeService, {
     decksRoot: 'local-prep',
+    defaultWpm: 150,
     store: await AttemptStore.open(facility),
     coach: {
       ...options.coachConfig === undefined ? {} : { model: options.coachConfig },
@@ -185,14 +186,14 @@ describe('Drill Attempt persistence', () => {
       coachConfig: { provider: 'custom', model: 'reviewer', reasoningEffort: 'low' },
     })
 
-    await service.submitDrillAttempt(DECK, submission(), '')
+    await service.submitDrillAttempt(DECK, submission())
 
     expect(coach.session().options.agentOptions).toEqual({
       provider: 'custom',
       model: 'reviewer',
       reasoningEffort: 'low',
     })
-    // An empty outer Session id is provenance only, never a fake lineage.
+    // No outer Session id is provenance only, never a fake lineage.
     expect(coach.session().options.meta).toEqual({ cwd: '/tmp/gd-drill', origin: 'subagent' })
   })
 
@@ -219,7 +220,7 @@ describe('Coach Agent Turn 1 context', () => {
   it('physically omits the wait, speaking, and comprehension timings', async () => {
     const { service, coach } = await mount()
 
-    await service.submitDrillAttempt(DECK, submission(), '')
+    await service.submitDrillAttempt(DECK, submission())
 
     const prompt = promptOf(coach)
     expect(prompt).toContain('We should phase the swap programme by substation headroom.')
@@ -233,7 +234,7 @@ describe('Coach Agent Turn 1 context', () => {
     await service.submitDrillAttempt(DECK, submission({
       interruptedEarly: true,
       latestTurnRevealedText: 'Let us',
-    }), '')
+    }))
 
     const prompt = promptOf(coach)
     expect(prompt).toContain('"Let us"')
@@ -246,7 +247,7 @@ describe('Coach Agent Turn 1 context', () => {
   it('offers the Speaking Cards as optional references and the rubric as the score scale', async () => {
     const { service, coach } = await mount()
 
-    await service.submitDrillAttempt(DECK, submission(), '')
+    await service.submitDrillAttempt(DECK, submission())
 
     const prompt = promptOf(coach)
     expect(prompt).toMatch(/optional references, not an answer key/u)
@@ -266,11 +267,11 @@ describe('Coach Agent Turn 1 context', () => {
 
   it('restricts the Coach Agent to the plugin tool surface', async () => {
     const withoutTool = await mount()
-    await withoutTool.service.submitDrillAttempt(DECK, submission(), '')
+    await withoutTool.service.submitDrillAttempt(DECK, submission())
     expect(withoutTool.coach.session().restrictions).toEqual([{ allow: [] }])
 
     const withTool = await mount({ tools: ['gd_practice'] })
-    await withTool.service.submitDrillAttempt(DECK, submission(), '')
+    await withTool.service.submitDrillAttempt(DECK, submission())
     expect(withTool.coach.session().restrictions).toEqual([{ allow: ['gd_practice'] }])
   })
 })
@@ -278,7 +279,7 @@ describe('Coach Agent Turn 1 context', () => {
 describe('Review streaming', () => {
   it('hides the trailing structured block while the review streams', async () => {
     const { service, coach } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     const stream = openStream(service, attempt.id)
     await settle()
 
@@ -304,7 +305,7 @@ describe('Review streaming', () => {
 
   it('persists the structured evaluation, settles the stream, and disposes the handle', async () => {
     const { service, coach, facility } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     const stream = openStream(service, attempt.id)
     await settle()
 
@@ -326,14 +327,15 @@ describe('Review streaming', () => {
     })
     expect(facility.records.get(attempt.id)?.status).toBe('completed')
     expect(coach.session().disposed).toBe(true)
-    // Disposal is what releases the Coach's prompt section and tool restriction.
-    expect(coach.session().released).toBe(1)
+    // Disposal is what releases the Coach's prompt section, tool restriction,
+    // and the turn listeners its evaluation subscribed.
+    expect(coach.session().released).toBe(2)
     await stream.done
   })
 
   it('treats a token-truncated turn as a failed review the learner can retry', async () => {
     const { service, coach, facility } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     await settle()
 
     coach.stream('## Overall\nTruncated')
@@ -347,7 +349,7 @@ describe('Review streaming', () => {
 
   it('keeps the markdown review when the structured block is malformed', async () => {
     const { service, coach, facility } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     await settle()
 
     coach.stream('## Overall\nGood structure.\n\n```json\n{"overallSummary": broken}\n```')
@@ -365,7 +367,7 @@ describe('Review streaming', () => {
 
   it('serves an already settled review from storage to a late subscriber', async () => {
     const { service, coach } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     await settle()
     coach.stream('## Overall\nDone.')
     coach.endTurn()
@@ -387,7 +389,7 @@ describe('Review streaming', () => {
 
   it('fails the attempt when the Coach turn errors, keeping it retryable', async () => {
     const { service, coach, facility } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     await settle()
 
     coach.stream('## Overall\nPartial')
@@ -405,7 +407,7 @@ describe('Review streaming', () => {
 describe('Failed attempt recovery', () => {
   it('retries a failed attempt with its saved transcript and timers', async () => {
     const { service, coach, facility } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     await settle()
     coach.endTurn({ kind: 'error', error: { message: 'provider unavailable' } })
     await settle()
@@ -429,7 +431,7 @@ describe('Failed attempt recovery', () => {
 
   it('refuses to retry an attempt that is not failed', async () => {
     const { service } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
 
     await expect(service.retryDrillAttempt(attempt.id)).rejects.toThrow(/not retryable/u)
   })
@@ -450,7 +452,7 @@ describe('Drill Attempt deletion', () => {
 
   it('never resurrects a deleted attempt whose evaluation was still streaming', async () => {
     const { service, coach, facility } = await mount()
-    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    const attempt = await service.submitDrillAttempt(DECK, submission())
     await settle()
 
     await service.deleteDrillAttempt(attempt.id)

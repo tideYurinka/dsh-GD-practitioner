@@ -64,6 +64,7 @@ async function mount(seed: DrillAttempt[] = []): Promise<Mounted> {
   const store = await AttemptStore.open(facility)
   await ctx.plugin(GdPracticeService, {
     decksRoot: 'local-prep',
+    defaultWpm: 150,
     store,
     coach: { commentLanguage: 'en' },
   })

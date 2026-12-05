@@ -1,7 +1,7 @@
 /**
  * Host service owning every Scenario Drill operation. The browser view is one
- * caller; an Agent tool will be the other and calls the same methods rather than
- * re-implementing them.
+ * caller; the `gd_practice` Agent tool is the other and calls the same methods
+ * rather than re-implementing them.
  *
  * Decks are read-only local YAML; Drill Attempts are durable records in
  * `ctx.storageDomain`, evaluated by one dedicated Coach Session per attempt.
@@ -19,9 +19,9 @@ import type {
   DrillStoreEvent,
   DrillSubmissionInput,
   FollowUpStreamEvent,
+  PracticePreferences,
   ScenarioDetail,
   SourceExcerpt,
-  VoicePreference,
 } from '../shared/contract.js'
 import { ATTEMPT_WINDOW_LIMIT } from '../shared/contract.js'
 import { AttemptRunner, type LoadedScenario } from './attempt-runner.js'
@@ -40,6 +40,8 @@ export interface GdPracticeServiceConfig {
   decksRoot: string
   /** `Config.speechProviderId`, relayed to the Client's Push-to-Talk preflight. */
   speechProviderId?: string
+  /** `Config.defaultWpm`, the reveal pace a browser without its own value starts at. */
+  defaultWpm: number
   /** Durable attempt records, opened by the plugin row. */
   store: AttemptStore
   /** Coach Agent route and commentary language. */
@@ -156,27 +158,30 @@ export class GdPracticeService extends TypertRemoteService {
   }
 
   /**
-   * Voice preference of this plugin row. The Client preflights speech before it
-   * can time a response, so the configured provider has to be readable without
-   * a Session or a rendered card.
+   * Practice preferences of this plugin row. The Client preflights speech before
+   * it can time a response, and it seeds its reveal pace from the row's default,
+   * so both have to be readable without a Session or a rendered card.
    */
   @Remote
-  async getVoicePreference(): Promise<VoicePreference> {
-    return { providerId: this.config.speechProviderId ?? null }
+  async getPreferences(): Promise<PracticePreferences> {
+    return {
+      speechProviderId: this.config.speechProviderId ?? null,
+      defaultWpm: this.config.defaultWpm,
+    }
   }
 
   /**
    * Persist one answered turn and begin its evaluation.
    * @param deckId - deck the Scenario Card belongs to.
    * @param submission - the finished turn; timings are stored, never prompted.
-   * @param parentSessionId - outer host Session the attempt came from, for provenance.
+   * @param parentSessionId - outer host Session the attempt came from, for provenance when known.
    * @returns the stored attempt, already in `submitting`.
    */
   @Remote
   async submitDrillAttempt(
     deckId: string,
     submission: DrillSubmissionInput,
-    parentSessionId: string,
+    parentSessionId?: string,
   ): Promise<DrillAttempt> {
     await this.load(false)
     return await this.attempts.submit(deckId, submission, parentSessionId)

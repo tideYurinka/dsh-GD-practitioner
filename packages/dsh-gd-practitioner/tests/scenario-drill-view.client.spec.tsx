@@ -103,14 +103,14 @@ class ReviewFeed {
 /** Port backed by the real loader output of the repository fixture. */
 interface FixturePort extends GdPracticePort {
   reloads: number
-  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string }>
+  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string | undefined }>
   retries: string[]
 }
 
 function fixturePort(
   catalog: DeckCatalog,
   details: Map<string, ScenarioDetail>,
-  options: { feed?: ReviewFeed; attempt?: DrillAttempt } = {},
+  options: { feed?: ReviewFeed; attempt?: DrillAttempt; defaultWpm?: number } = {},
 ): FixturePort {
   const feed = options.feed ?? new ReviewFeed()
   const port: FixturePort = {
@@ -123,7 +123,7 @@ function fixturePort(
       return ok(catalog)
     },
     getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
-    getVoicePreference: () => ok({ providerId: null }),
+    getPreferences: () => ok({ speechProviderId: null, defaultWpm: options.defaultWpm ?? 150 }),
     submitDrillAttempt: (deckId, submission, parentSessionId) => {
       port.submissions.push({ deckId, submission, parentSessionId })
       return ok(options.attempt ?? attemptRecord({ scenarioId: submission.scenarioId }))
@@ -348,7 +348,7 @@ describe('Scenario Drill view', () => {
       listDecks: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       reloadDecks: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       getScenarioDetail: () => Promise.resolve({ ok: true, value: null }),
-      getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+      getPreferences: () => Promise.resolve({ ok: true, value: { speechProviderId: null, defaultWpm: 150 } }),
       submitDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       retryDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       followAttemptStream: () => (async function* empty() { /* no review while the carrier is down */ })(),
@@ -744,6 +744,29 @@ describe('Scenario Drill keyboard loop', () => {
     expect(screen.getByTestId('gd-latest-turn').textContent).toBe('Let')
     advance(1)
     expect(screen.getByTestId('gd-latest-turn').textContent).toBe('Let us')
+  })
+
+  it('starts at the Host default pace when this browser holds no value', async () => {
+    await renderBrowsing({ port: fixturePort(catalog, details, { defaultWpm: 180 }) })
+
+    // No stored pace: the plugin row's configured value is the starting pace.
+    expect((screen.getByRole('combobox', { name: 'Pace' }) as HTMLSelectElement).value).toBe('180')
+  })
+
+  it('keeps the pace this browser persisted over the Host default', async () => {
+    window.localStorage.setItem('gd-practitioner.wpm', '120')
+    await renderBrowsing({ port: fixturePort(catalog, details, { defaultWpm: 180 }) })
+
+    expect((screen.getByRole('combobox', { name: 'Pace' }) as HTMLSelectElement).value).toBe('120')
+  })
+
+  it('keeps the second unit in the locale in both dictionaries', async () => {
+    await renderBrowsing({ locale: 'zh' })
+    skipToWaiting()
+
+    expect(screen.getByTestId('gd-timer').textContent).toBe('0.0s')
+    fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
+    expect(screen.getByTestId('gd-frozen-wait').textContent).toBe('等待 0.0s')
   })
 })
 

@@ -18,6 +18,7 @@ import type {
   FollowUpStreamEvent,
 } from '../shared/contract.js'
 import { MAX_ATTEMPT_NOTE_LENGTH } from '../shared/contract.js'
+import { messageOf } from '../shared/error-text.js'
 import type { AttemptStore } from './attempt-store.js'
 import {
   coachAgentOptions,
@@ -118,10 +119,6 @@ class ReplyRun {
 interface ActiveTurn {
   readonly run: ReplyRun
   readonly stop: () => void
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**

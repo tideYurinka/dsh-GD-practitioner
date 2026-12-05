@@ -144,7 +144,7 @@ describe('Scenario Drill browser plugin', () => {
       ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct', 'unary', null],
       ['gdPractice', 'getDeckOverview', ['deckId'], 'direct', 'unary', null],
       ['gdPractice', 'getSourceExcerpt', ['deckId', 'sourceId'], 'direct', 'unary', null],
-      ['gdPractice', 'getVoicePreference', [], 'direct', 'unary', null],
+      ['gdPractice', 'getPreferences', [], 'direct', 'unary', null],
       ['gdPractice', 'submitDrillAttempt', ['deckId', 'submission', 'parentSessionId'], 'direct', 'unary', null],
       ['gdPractice', 'retryDrillAttempt', ['attemptId'], 'direct', 'unary', null],
       ['gdPractice', 'followAttemptStream', ['attemptId'], 'direct', 'stream', 'signal'],
@@ -156,6 +156,15 @@ describe('Scenario Drill browser plugin', () => {
       ['gdPractice', 'releaseAttemptHandle', ['attemptId'], 'direct', 'unary', null],
       ['gdPractice', 'updateAttemptNote', ['attemptId', 'note'], 'direct', 'unary', null],
     ])
+    // An optional Host argument is declared omissible on the wire, or the
+    // gateway would reject a call that leaves it out.
+    const optional = (method: string, wire: string): boolean | undefined =>
+      GD_PRACTICE_CONTRIBUTION.descriptors
+        .find(descriptor => descriptor.method === method)
+        ?.parameters.find(parameter => parameter.wire === wire)?.acceptsUndefined
+    expect(optional('submitDrillAttempt', 'parentSessionId')).toBe(true)
+    expect(optional('listAttempts', 'limit')).toBe(true)
+    expect(optional('submitDrillAttempt', 'deckId')).toBeUndefined()
   })
 
   it('hands the registered view the speech Remote once voice is mounted', async () => {
@@ -169,7 +178,7 @@ describe('Scenario Drill browser plugin', () => {
           ok: true,
           value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
         }),
-        getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+        getPreferences: () => Promise.resolve({ ok: true, value: { speechProviderId: null, defaultWpm: 150 } }),
         submitDrillAttempt: () => Promise.reject(new Error('this test never submits')),
         retryDrillAttempt: () => Promise.reject(new Error('this test never retries')),
         followAttemptStream: () => (async function* empty() { /* no review in this test */ })(),
@@ -238,7 +247,7 @@ describe('Scenario Drill browser plugin', () => {
           ok: true,
           value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
         }),
-        getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+        getPreferences: () => Promise.resolve({ ok: true, value: { speechProviderId: null, defaultWpm: 150 } }),
         submitDrillAttempt: () => Promise.reject(new Error('this test never submits')),
         retryDrillAttempt: () => Promise.reject(new Error('this test never retries')),
         followAttemptStream: () => (async function* empty() { /* no review in this test */ })(),
