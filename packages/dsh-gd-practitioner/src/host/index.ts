@@ -1,7 +1,7 @@
 /**
  * Host half of the `@local/dsh-gd-practitioner` bundle: one plugin row carrying
- * the Scenario Drill configuration, its durable attempt table, and the service
- * the view calls.
+ * the Scenario Drill configuration, its durable attempt table, the service the
+ * view calls, and the Agent tool that calls the same service.
  */
 import z from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { AttemptStore, type DomainFacilityLike } from './attempt-store.js'
 import type { CoachCommentLanguage, CoachModelConfig } from './coach-config.js'
 import { GdPracticeService } from './service.js'
+import { registerGdPracticeTool } from './tool.js'
 
 /** Selectable Speaking Card reveal pace in words per minute. */
 export type DefaultWpm = 120 | 150 | 180
@@ -48,12 +49,12 @@ export const Config = z.object({
 })
 
 /** Loading decks and driving a Coach Session need these Host services. */
-export const inject = ['fs', 'storageDomain', 'agents']
+export const inject = ['fs', 'storageDomain', 'agents', 'tools']
 
 /**
- * Open the attempt table, recover attempts stranded by a restart, and register
- * the Scenario Drill service for one plugin row.
- * @param ctx - plugin context carrying `ctx.fs`, `ctx.storageDomain`, and `ctx.agents`.
+ * Open the attempt table, recover attempts stranded by a restart, register the
+ * Scenario Drill service, and register the Agent tool that calls it.
+ * @param ctx - plugin context carrying `ctx.fs`, `ctx.storageDomain`, `ctx.agents`, and `ctx.tools`.
  * @param config - validated row configuration.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
@@ -70,6 +71,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       commentLanguage: config.coachCommentLanguage,
     },
   })
+  registerGdPracticeTool(ctx)
 }
 
 export { AttemptStore, GdPracticeService }

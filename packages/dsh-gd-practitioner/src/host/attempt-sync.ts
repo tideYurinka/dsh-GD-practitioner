@@ -86,6 +86,11 @@ export class AttemptSync {
       .slice(0, window)
   }
 
+  /** How many attempts the deck has stored, beyond any listing window. */
+  count(deckId: string): number {
+    return this.store.list().filter(attempt => attempt.deckId === deckId).length
+  }
+
   /** Tell followers the deck was re-read from disk. */
   reloaded(): void {
     this.reloadVersion += 1

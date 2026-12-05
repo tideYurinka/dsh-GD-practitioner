@@ -129,8 +129,79 @@ export interface ScenarioDetail {
   speakingCards: SpeakingCardView[]
 }
 
+/** One scenario of a deck overview, with the history derived from its attempts. */
+export interface DeckOverviewScenario {
+  id: string
+  order: number
+  title: string
+  stage: string
+  likelihood: number
+  /** Stored attempts for this scenario, whatever their status. */
+  attempts: number
+  /** Attempts that were evaluated, which is what "practiced" means. */
+  completed: number
+  /** Total of the most recent evaluated attempt, when the coach scored one. */
+  latestScore?: number
+  /** Wait time of the most recent attempt, whatever its status. */
+  latestWaitMs?: number
+}
+
+/** A scenario whose card left the deck but whose attempts remain. */
+export interface DeckOverviewArchived {
+  scenarioId: string
+  title: string
+  attempts: number
+}
+
+/** The three deck-level metrics the scenario tree shows above its groups. */
+export interface DeckOverviewMetrics {
+  /** Scenarios with at least one evaluated attempt. */
+  practiced: number
+  /** Mean wait of the deck's evaluated attempts; `null` before the first one. */
+  averageWaitMs: number | null
+  /** Mean score of the newest evaluated attempts; `null` before the first evaluation. */
+  recentAverageScore: number | null
+}
+
+/** One deck's practice state: its cards, its history, and the metrics over both. */
+export interface DeckOverview {
+  deckId: string
+  title: string
+  cardLanguage: string
+  strictExamLanguage: boolean
+  /** The deck's grading scale, so a score is never compared against a guess. */
+  maxTotalScore: number | null
+  stages: StageView[]
+  scenarios: DeckOverviewScenario[]
+  /** Attempts whose Scenario Card is no longer on disk, newest group first. */
+  archived: DeckOverviewArchived[]
+  /** Non-blocking load problems of this deck's files. */
+  warnings: DeckLoadWarning[]
+  metrics: DeckOverviewMetrics
+}
+
+/** One `sourceCatalog` entry as an Agent-facing excerpt read. */
+export interface SourceExcerpt {
+  deckId: string
+  sourceId: string
+  /** Static bracket code without brackets, e.g. `M` or `1`. */
+  tag: string
+  kind: SourceKind
+  label: string
+  /** Descriptive text the catalog holds, at most {@link SOURCE_EXCERPT_MAX_CHARS} characters. */
+  excerpt: string
+  /** Whether the description was cut at the character limit. */
+  truncated: boolean
+}
+
 /** Longest personal review note an attempt accepts, in characters. */
 export const MAX_ATTEMPT_NOTE_LENGTH = 4_000
+
+/** How many recent evaluated attempts the deck's score metric averages. */
+export const RECENT_SCORE_WINDOW = 5
+
+/** Longest source-catalog description one Agent-facing read returns, in characters. */
+export const SOURCE_EXCERPT_MAX_CHARS = 2_000
 
 /** Where one Drill Attempt stands: in flight, evaluated, or awaiting a retry. */
 export type DrillAttemptStatus = 'submitting' | 'completed' | 'failed'

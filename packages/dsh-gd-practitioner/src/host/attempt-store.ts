@@ -14,8 +14,11 @@ import { z } from 'zod'
 
 import type { DrillAttempt, DrillEvaluation } from '../shared/contract.js'
 
-/** Domain name; it doubles as the storage backend unit name. */
-export const ATTEMPTS_DOMAIN = 'gd-practitioner'
+/**
+ * Domain name; it doubles as the storage backend unit name, which the backends
+ * only accept as `^[a-z][a-z0-9_]*$`, so it uses an underscore.
+ */
+export const ATTEMPTS_DOMAIN = 'gd_practitioner'
 /** Table holding one record per Drill Attempt, keyed by attempt id. */
 export const ATTEMPTS_TABLE = 'attempts'
 /** Why a submitting attempt was retired without an evaluation. */

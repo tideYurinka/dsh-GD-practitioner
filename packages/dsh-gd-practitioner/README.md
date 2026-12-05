@@ -105,10 +105,10 @@ pnpm build         # emits lib/host.js and lib/client.js, then verifies both art
 `pnpm build` must run before installing the bundle, because `lib/` is a build artifact.
 
 The Host half exposes `GdPracticeService` (`gdPractice` Remote namespace) with `listDecks`,
-`reloadDecks`, `getScenarioDetail`, `getVoicePreference`, `submitDrillAttempt`,
-`retryDrillAttempt`, `listAttempts`, `deleteDrillAttempt`, `getAttemptDetail`,
-`releaseAttemptHandle`, `updateAttemptNote`, and the `@Remote({ mode: 'stream' })` methods
-`followAttemptStream`, `followStore`, and `sendFollowUp`. Decks stay read-only on disk; attempts
+`reloadDecks`, `getScenarioDetail`, `getDeckOverview`, `getSourceExcerpt`, `getVoicePreference`,
+`submitDrillAttempt`, `retryDrillAttempt`, `listAttempts`, `deleteDrillAttempt`,
+`getAttemptDetail`, `releaseAttemptHandle`, `updateAttemptNote`, and the
+`@Remote({ mode: 'stream' })` methods `followAttemptStream`, `followStore`, and `sendFollowUp`. Decks stay read-only on disk; attempts
 live in `ctx.storageDomain` and are evaluated by one Coach Session per attempt, disposed as soon as
 its turn ends, and deleting an attempt releases that Session without touching its log. A follow-up
 replays that Session lazily through `ctx.agents.resume()` and keeps its idle handle until the view
@@ -117,6 +117,14 @@ leaves the card. The browser half mounts the matching Remote contribution
 available; the descriptors are declared by hand because this bundle lives outside the Harness
 workspace that generates them, and they carry the same endpoints, wire names, and argument order
 the gateway checks against the Host methods.
+
+`src/host/tool.ts` registers the one Agent-facing tool, `gd_practice`. Its actions call the same
+service methods the view calls (one operation, two callers), so an Agent reads the same decks,
+excerpts, attempts, and failure reasons the view shows. The notes a caller can write stay scoped: a
+Coach Session may update only the attempt it is coaching, and `reload_decks` is reserved for the
+outer host Agent, while submitting, retrying, following up, releasing a handle, and deleting stay
+user-only and are absent from the tool. `src/shared/attempt-history.ts` holds the attempt-derived
+history and metrics both the tree and the deck overview read, so their numbers cannot drift.
 
 `src/host/follow-up.ts` owns cold playback, lazy Session resume, the per-attempt re-entry guard, and
 the note update; `src/host/session-read.ts` reads a stored Session log without making it live. On the

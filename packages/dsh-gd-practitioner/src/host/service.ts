@@ -13,14 +13,17 @@ import type {
   AttemptDetail,
   AttemptStreamEvent,
   DeckCatalog,
+  DeckOverview,
   DrillAttempt,
   DrillAttemptSummary,
   DrillStoreEvent,
   DrillSubmissionInput,
   FollowUpStreamEvent,
   ScenarioDetail,
+  SourceExcerpt,
   VoicePreference,
 } from '../shared/contract.js'
+import { ATTEMPT_WINDOW_LIMIT } from '../shared/contract.js'
 import { AttemptRunner, type LoadedScenario } from './attempt-runner.js'
 import type { AttemptStore } from './attempt-store.js'
 import { AttemptSync } from './attempt-sync.js'
@@ -28,6 +31,7 @@ import type { CoachConfig } from './coach-config.js'
 import { bindDeckFs, type DshFileSystem } from './deck-fs.js'
 import { loadDecks, type DeckLoadResult } from './deck-loader.js'
 import { FollowUpManager } from './follow-up.js'
+import { buildDeckOverview, buildSourceExcerpt } from './overview.js'
 import type { SessionQueryLike } from './session-read.js'
 
 /** What the service needs from its plugin row. */
@@ -98,6 +102,57 @@ export class GdPracticeService extends TypertRemoteService {
   async getScenarioDetail(deckId: string, scenarioId: string): Promise<ScenarioDetail | null> {
     const loaded = await this.load(false)
     return loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null
+  }
+
+  /**
+   * One deck's cards and practice metrics, derived from its stored attempts.
+   *
+   * The records come from the same bounded window the browser tree follows, so
+   * the metrics a caller reads here are the ones the tree shows.
+   * @param deckId - deck to summarize.
+   * @returns the overview, or `null` when no such deck is loaded.
+   */
+  @Remote
+  async getDeckOverview(deckId: string): Promise<DeckOverview | null> {
+    const loaded = await this.load(false)
+    const deck = loaded.decks.get(deckId)
+    if (deck === undefined) return null
+    return buildDeckOverview(
+      deck.summary,
+      this.sync.list(deckId, ATTEMPT_WINDOW_LIMIT),
+      loaded.catalog.warnings.filter(warning => warning.deckId === deckId),
+    )
+  }
+
+  /**
+   * One source-catalog entry as bounded descriptive text.
+   * @param deckId - deck holding the source catalog.
+   * @param sourceId - catalog entry id, as a Speaking Card references it.
+   * @returns the excerpt, or `null` when the deck or entry is not loaded.
+   */
+  @Remote
+  async getSourceExcerpt(deckId: string, sourceId: string): Promise<SourceExcerpt | null> {
+    const loaded = await this.load(false)
+    const entry = loaded.decks.get(deckId)?.deck.sourceCatalog.find(source => source.id === sourceId)
+    if (entry === undefined) return null
+    return buildSourceExcerpt(deckId, entry)
+  }
+
+  /**
+   * The attempt one Coach Session was created for.
+   * @param sessionId - the calling Agent's Session id.
+   * @returns that attempt's id, or `undefined` for every other caller.
+   */
+  coachAttemptId(sessionId: string): string | undefined {
+    return this.config.store.list().find(attempt => attempt.sessionId === sessionId)?.id
+  }
+
+  /**
+   * How many attempts one deck has stored, including those beyond the listing window.
+   * @param deckId - deck to count.
+   */
+  countAttempts(deckId: string): number {
+    return this.sync.count(deckId)
   }
 
   /**

@@ -64,6 +64,8 @@ export const GD_PRACTICE_CONTRIBUTION: TypertRemoteContribution = {
     descriptor('listDecks', []),
     descriptor('reloadDecks', []),
     descriptor('getScenarioDetail', ['deckId', 'scenarioId']),
+    descriptor('getDeckOverview', ['deckId']),
+    descriptor('getSourceExcerpt', ['deckId', 'sourceId']),
     descriptor('getVoicePreference', []),
     descriptor('submitDrillAttempt', ['deckId', 'submission', 'parentSessionId']),
     descriptor('retryDrillAttempt', ['attemptId']),

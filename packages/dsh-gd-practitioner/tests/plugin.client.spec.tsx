@@ -142,6 +142,8 @@ describe('Scenario Drill browser plugin', () => {
       ['gdPractice', 'listDecks', [], 'direct', 'unary', null],
       ['gdPractice', 'reloadDecks', [], 'direct', 'unary', null],
       ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct', 'unary', null],
+      ['gdPractice', 'getDeckOverview', ['deckId'], 'direct', 'unary', null],
+      ['gdPractice', 'getSourceExcerpt', ['deckId', 'sourceId'], 'direct', 'unary', null],
       ['gdPractice', 'getVoicePreference', [], 'direct', 'unary', null],
       ['gdPractice', 'submitDrillAttempt', ['deckId', 'submission', 'parentSessionId'], 'direct', 'unary', null],
       ['gdPractice', 'retryDrillAttempt', ['attemptId'], 'direct', 'unary', null],

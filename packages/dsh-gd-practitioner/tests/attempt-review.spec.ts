@@ -15,6 +15,7 @@ import type { AttemptStreamEvent, DrillAttempt, DrillSubmissionInput } from '../
 import { memoryFacility, type MemoryFacility } from './support/attempt-storage.js'
 import { scriptedCoach, type ScriptedCoach } from './support/coach-agents.js'
 import { createFixtureWorkspace, type FixtureWorkspace } from './support/fixture-decks.js'
+import { recordingTools } from './support/tool-registry.js'
 import { testFileSystem } from './support/workspace-fs.js'
 
 const SCENARIO = 'sc-01-opening-summary'
@@ -85,6 +86,7 @@ async function restart(previous: Mounted): Promise<Mounted> {
   ctx.provide('fs', testFileSystem(workspace.base))
   ctx.provide('agents', coach.agents)
   ctx.provide('storageDomain', facility)
+  ctx.provide('tools', recordingTools().service as never)
   ctx.provide('workingDirectory', { defaultDirectory: '/tmp/gd-drill' })
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'deepseek', model: 'outer-chat' }) })
   await apply(ctx, Config({}) as Config)

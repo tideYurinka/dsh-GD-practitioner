@@ -4,11 +4,12 @@ import { Context } from '@deepseek-ai/cordis'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { AttemptStore } from '../src/host/attempt-store.js'
+import { AttemptStore, ATTEMPTS_DOMAIN, ATTEMPTS_TABLE } from '../src/host/attempt-store.js'
 import { apply, Config } from '../src/host/index.js'
 import { GdPracticeService } from '../src/host/service.js'
 import { memoryFacility } from './support/attempt-storage.js'
 import { createFixtureWorkspace, type FixtureWorkspace } from './support/fixture-decks.js'
+import { recordingTools } from './support/tool-registry.js'
 import { testFileSystem } from './support/workspace-fs.js'
 
 let workspace: FixtureWorkspace
@@ -44,6 +45,8 @@ describe('Scenario Drill host service', () => {
       'listDecks',
       'reloadDecks',
       'getScenarioDetail',
+      'getDeckOverview',
+      'getSourceExcerpt',
       'getVoicePreference',
       'submitDrillAttempt',
       'retryDrillAttempt',
@@ -146,14 +149,23 @@ describe('Scenario Drill plugin row', () => {
     expect(() => Config({ defaultWpm: 140 as never })).toThrow()
   })
 
-  it('opens the attempt table, recovers stranded attempts, and registers the service', async () => {
+  it('names the attempts domain and table the storage backends accept', () => {
+    // A backend turns the domain name into its unit name and refuses anything
+    // outside this alphabet at open time, which the plugin meets on load.
+    expect(ATTEMPTS_DOMAIN).toMatch(/^[a-z][a-z0-9_]*$/u)
+    expect(ATTEMPTS_TABLE).toMatch(/^[a-z][a-z0-9_]*$/u)
+  })
+
+  it('opens the attempt table, recovers stranded attempts, and registers the service and its Agent tool', async () => {
     const calls: Array<{ plugin: unknown; config: unknown }> = []
     const facility = memoryFacility()
+    const tools = recordingTools()
     const effects: Array<() => void> = []
     await apply({
       get: (name: string) => name === 'storageDomain' ? facility : undefined,
       plugin: (plugin: unknown, config: unknown) => calls.push({ plugin, config }),
       effect: (effect: () => () => void) => effects.push(effect()),
+      tools: tools.service,
     } as never, {
       ...(Config({ decksRoot: 'exam-decks', coachCommentLanguage: 'en' }) as Config),
     })
@@ -165,6 +177,8 @@ describe('Scenario Drill plugin row', () => {
       decksRoot: 'exam-decks',
       coach: { commentLanguage: 'en' },
     })
+    // The row ships the Agent tool that calls the very same service.
+    expect([...tools.definitions.keys()]).toEqual(['gd_practice'])
     // The plugin row owns the domain handle, so unloading releases it.
     expect(effects).toHaveLength(1)
     effects[0]?.()

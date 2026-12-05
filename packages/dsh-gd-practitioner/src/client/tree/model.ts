@@ -10,6 +10,17 @@ import type {
   ScenarioRef,
   StageView,
 } from '../../shared/contract.js'
+import {
+  archivedHistory,
+  average,
+  averageWaitOf,
+  historyByScenario,
+  newestFirst,
+  recentScores,
+  type ScenarioHistory,
+} from '../../shared/attempt-history.js'
+
+export { newestFirst, newestScore } from '../../shared/attempt-history.js'
 
 /** In-group sort orders of the scenario tree. */
 export type SortMode = 'likelihood' | 'weakest' | 'recent' | 'order'
@@ -19,20 +30,9 @@ export const SORT_MODES: readonly SortMode[] = ['likelihood', 'weakest', 'recent
 
 /** Wait time at or below this is on pace; above it the metric turns amber. */
 export const WAIT_GREEN_MAX_MS = 2_000
-/** How many recent completed attempts the score metric averages. */
-export const RECENT_SCORE_WINDOW = 5
 
-/** One scenario's history, newest first. */
-export interface ScenarioStat {
-  attempts: DrillAttemptSummary[]
-  /** Most recent attempt, whatever its status. */
-  latest: DrillAttemptSummary | undefined
-  /** Score of the most recent evaluated attempt; a pending retry never erases it. */
-  score: number | undefined
-  /** Attempts that were evaluated, which is what "practiced" means. */
-  completed: number
-  practiced: boolean
-}
+/** One scenario's history, as the shared derivation reports it. */
+export type ScenarioStat = ScenarioHistory
 
 /** A scenario without any stored attempt. */
 function emptyStat(): ScenarioStat {
@@ -87,35 +87,9 @@ export interface TreeOptions {
   activeScenarioId: string | null
 }
 
-/** Newest attempt first, the order the Level 2 rows and every average read in. */
-export function newestFirst(left: DrillAttemptSummary, right: DrillAttemptSummary): number {
-  return right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id)
-}
-
-/** Score of the newest evaluated attempt in one history, if any. */
-export function newestScore(attempts: readonly DrillAttemptSummary[]): number | undefined {
-  for (const attempt of attempts) {
-    if (attempt.totalScore !== undefined) return attempt.totalScore
-  }
-  return undefined
-}
-
 /** Group one deck's attempts by the scenario they belong to, newest first. */
 function statsByScenario(attempts: readonly DrillAttemptSummary[]): Map<string, ScenarioStat> {
-  const grouped = new Map<string, ScenarioStat>()
-  for (const attempt of attempts) {
-    const current = grouped.get(attempt.scenarioId) ?? emptyStat()
-    current.attempts.push(attempt)
-    if (attempt.status === 'completed') current.completed += 1
-    current.practiced = current.completed > 0
-    grouped.set(attempt.scenarioId, current)
-  }
-  for (const stat of grouped.values()) {
-    stat.attempts.sort(newestFirst)
-    stat.latest = stat.attempts[0]
-    stat.score = newestScore(stat.attempts)
-  }
-  return grouped
+  return historyByScenario(attempts)
 }
 
 function latestScore(row: TreeScenario): number {
@@ -155,11 +129,6 @@ function comparator(sort: SortMode): (left: TreeScenario, right: TreeScenario) =
   }
 }
 
-function average(values: readonly number[]): number | null {
-  if (values.length === 0) return null
-  return values.reduce((sum, value) => sum + value, 0) / values.length
-}
-
 /** Overview metrics, recomputed from the same records the tree renders. */
 function overviewOf(
   deck: DeckSummary,
@@ -168,16 +137,11 @@ function overviewOf(
 ): TreeOverview {
   const practiced = deck.scenarios.filter(scenario =>
     stats.get(scenario.id)?.practiced === true).length
-  const completed = attempts.filter(attempt => attempt.status === 'completed')
-  const scored = completed
-    .filter(attempt => attempt.totalScore !== undefined)
-    .sort(newestFirst)
-    .slice(0, RECENT_SCORE_WINDOW)
   return {
     practiced,
     total: deck.scenarios.length,
-    averageWaitMs: average(completed.map(attempt => attempt.waitTimeMs)),
-    recentAverageScore: average(scored.map(attempt => attempt.totalScore ?? 0)),
+    averageWaitMs: averageWaitOf(attempts),
+    recentAverageScore: average(recentScores(attempts)),
     maxTotalScore: deck.rubric?.maxTotalScore ?? null,
   }
 }
@@ -187,25 +151,7 @@ function archivedOf(
   deck: DeckSummary,
   attempts: readonly DrillAttemptSummary[],
 ): ArchivedScenario[] {
-  const known = new Set(deck.scenarios.map(scenario => scenario.id))
-  const groups = new Map<string, ArchivedScenario>()
-  for (const attempt of attempts) {
-    if (known.has(attempt.scenarioId)) continue
-    const group = groups.get(attempt.scenarioId) ?? {
-      scenarioId: attempt.scenarioId,
-      title: attempt.title,
-      attempts: [],
-    }
-    group.attempts.push(attempt)
-    groups.set(attempt.scenarioId, group)
-  }
-  const archived = [...groups.values()]
-  for (const group of archived) group.attempts.sort(newestFirst)
-  return archived.sort((left, right) => {
-    const leftAt = left.attempts[0]?.createdAt ?? ''
-    const rightAt = right.attempts[0]?.createdAt ?? ''
-    return rightAt.localeCompare(leftAt)
-  })
+  return archivedHistory(new Set(deck.scenarios.map(scenario => scenario.id)), attempts)
 }
 
 /**
