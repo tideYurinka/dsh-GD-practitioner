@@ -27,11 +27,13 @@ import {
 import type { ScenarioDetail } from '../../shared/contract.js'
 import type { SpeechPort } from '../speech/speech-port.js'
 import type { VoiceAudioPort, VoiceDegradeReason } from '../voice/capture.js'
-import type { DrillTranslate } from '../remote-port.js'
+import type { DrillTranslate, GdPracticePort } from '../remote-port.js'
 import { usePushToTalk, type PushToTalkEvent } from '../voice/usePushToTalk.js'
 import { Waveform } from '../voice/Waveform.js'
 import { AttemptReviewPanel } from '../review/AttemptReviewPanel.js'
+import { FollowUpPanel } from '../review/FollowUpPanel.js'
 import type { AttemptReview } from '../review/use-attempt-reviews.js'
+import { useFollowUp } from '../review/use-follow-up.js'
 import styles from './DrillWorkspace.module.css'
 import { SpeakingCardDrawer } from './SpeakingCardDrawer.js'
 import {
@@ -40,6 +42,7 @@ import {
   DRILL_WPMS,
   formatSeconds,
   isArrowBlocked,
+  isFollowUpPhase,
   isLatestTurnVisible,
   pttDebounceBlocked,
   reduceDrill,
@@ -85,6 +88,10 @@ export interface DrillWorkspaceProps {
   review?: AttemptReview | undefined
   /** Re-evaluates a failed attempt with the transcript and timers it saved. */
   onRetry?: (() => void) | undefined
+  /** `gdPractice` port, used by the post-review follow-up panel. */
+  port?: GdPracticePort | undefined
+  /** Forgets the current review so the next submission is a brand-new attempt. */
+  onRedrill?: (() => void) | undefined
   onNavigate: (direction: -1 | 1) => void
 }
 
@@ -143,6 +150,10 @@ const PRIMARY_FACES: Partial<Record<DrillPhase, PhaseFace>> = {
   transcribing: { label: 'dock.transcribing', disabled: true },
   editing: { label: 'dock.submit', key: 'Space' },
   failed: { label: 'dock.retry', key: 'Space' },
+  follow_up_ready: { label: 'dock.nextCard', key: 'Space' },
+  follow_up_recording: { label: 'dock.recordingFollowUp' },
+  follow_up_draft: { label: 'dock.sendFollowUp', key: 'Space' },
+  follow_up_streaming: { label: 'dock.followUpStreaming', disabled: true },
 }
 
 /** Localized copy for each guard notice. */
@@ -162,8 +173,9 @@ function timerFace(phase: DrillPhase, waitTimeMs: number, speakingTimeMs: number
   if (phase === 'speaking' || phase === 'transcribing' || phase === 'editing') {
     return { ms: speakingTimeMs, band: speakingBand(speakingTimeMs) }
   }
-  // A failed review keeps the timings the attempt was answered with.
-  if (phase === 'failed') return { ms: speakingTimeMs, band: 'muted' }
+  // A failed review keeps the timings the attempt was answered with, and the
+  // follow-up loop keeps the frozen speaking length of the attempt it reviews.
+  if (phase === 'failed' || isFollowUpPhase(phase)) return { ms: speakingTimeMs, band: 'muted' }
   return { ms: 0, band: 'muted' }
 }
 
@@ -181,6 +193,8 @@ export function DrillWorkspace({
   onSubmit,
   review,
   onRetry,
+  port,
+  onRedrill,
   onNavigate,
 }: DrillWorkspaceProps) {
   const [state, setState] = useState(() => createDrillState({
@@ -201,6 +215,17 @@ export function DrillWorkspace({
   const stateRef = useRef(state)
   stateRef.current = state
   const voiceMode = voice !== undefined
+  /** Clock reading of the follow-up press that may still be a short tap. */
+  const followUpPressedAt = useRef(0)
+  /** True while a follow-up recording was started by holding the primary button. */
+  const followUpPointer = useRef(false)
+
+  // The review only becomes playable once its attempt is stored, so the panel's
+  // cold read starts after the settled event carries the attempt id.
+  const followUp = useFollowUp({
+    port,
+    attemptId: review?.status === 'completed' ? review.attemptId : undefined,
+  })
 
   const dispatch = useCallback((action: DrillAction) => {
     setState(current => reduceDrill(current, action))
@@ -212,6 +237,30 @@ export function DrillWorkspace({
   /** One recognition outcome becomes one phase transition. */
   const handleVoiceEvent = useCallback((event: PushToTalkEvent) => {
     const now = Date.now()
+    if (isFollowUpPhase(stateRef.current.phase)) {
+      switch (event.type) {
+        case 'transcript':
+          dispatch({ type: 'followUpTranscribed', question: event.text, now })
+          return
+        case 'empty':
+          dispatch({ type: 'failFollowUpTranscription', message: t('voice.transcribeEmpty'), now })
+          return
+        case 'failure':
+          dispatch({
+            type: 'failFollowUpTranscription',
+            message: t('voice.transcribeFailed', { message: event.message }),
+            now,
+          })
+          return
+        case 'degraded':
+          voice?.onDegraded(event.reason)
+          dispatch({ type: 'cancelFollowUpRecording', now })
+          return
+        case 'interrupted':
+          dispatch({ type: 'cancelFollowUpRecording', now })
+          return
+      }
+    }
     switch (event.type) {
       case 'transcript':
         setResponse(event.text)
@@ -234,12 +283,17 @@ export function DrillWorkspace({
     }
   }, [dispatch, t, voice])
 
+  // A follow-up recording is bilingual by nature, so it asks the recognizer to
+  // detect the language instead of borrowing the deck's card language.
+  const followUpVoice = isFollowUpPhase(state.phase)
   const ptt = usePushToTalk(voice === undefined ? null : {
     speech: voice.speech,
     audio: voice.audio,
     providerId: voice.providerId,
-    language: voice.language,
-    maxDurationSeconds: voice.maxDurationSeconds,
+    language: followUpVoice ? 'auto' : voice.language,
+    maxDurationSeconds: followUpVoice
+      ? DRILL_CONSTANTS.MAX_FOLLOWUP_MS / 1000
+      : voice.maxDurationSeconds,
     onEvent: handleVoiceEvent,
   })
   const pttRef = useRef(ptt)
@@ -293,26 +347,114 @@ export function DrillWorkspace({
     focusDrill()
   }, [dispatch, focusDrill])
 
+  /** Hold Space or the primary button to record one voice follow-up. */
+  const pressFollowUp = useCallback(() => {
+    if (voice === undefined) return
+    const current = stateRef.current
+    if (current.phase !== 'follow_up_ready') return
+    const now = Date.now()
+    followUpPressedAt.current = now
+    pttRef.current.press()
+    dispatch({ type: 'startFollowUpRecording', now })
+    focusDrill()
+  }, [dispatch, focusDrill, voice])
+
+  /**
+   * Release a follow-up press: a tap shorter than the long-press threshold is
+   * the "next card" gesture, anything longer finishes the question.
+   */
+  const releaseFollowUp = useCallback(() => {
+    const current = stateRef.current
+    if (current.phase !== 'follow_up_recording') return
+    // The button's own pointerup and the window fallback can both land on one
+    // release; only the first may act, or a short tap would skip two cards.
+    if (followUpPressedAt.current === 0) return
+    const now = Date.now()
+    const held = now - followUpPressedAt.current
+    followUpPressedAt.current = 0
+    if (held < DRILL_CONSTANTS.FOLLOWUP_LONG_PRESS_MS) {
+      pttRef.current.abort()
+      dispatch({ type: 'cancelFollowUpRecording', now })
+      onNavigate(1)
+      return
+    }
+    pttRef.current.release()
+  }, [dispatch, onNavigate])
+
+  /** Cancel a follow-up recording without sending audio. */
+  const cancelFollowUp = useCallback(() => {
+    const current = stateRef.current
+    if (current.phase !== 'follow_up_recording') return
+    followUpPressedAt.current = 0
+    pttRef.current.abort()
+    dispatch({ type: 'cancelFollowUpRecording', now: Date.now() })
+    focusDrill()
+  }, [dispatch, focusDrill])
+
+  /** Send the drafted follow-up and stream the coach's short answer into the panel. */
+  const sendFollowUp = useCallback(() => {
+    const current = stateRef.current
+    if (current.phase !== 'follow_up_draft') return
+    const question = current.followUpDraft.trim()
+    const now = Date.now()
+    dispatch({ type: 'submitFollowUp', now })
+    focusDrill()
+    if (question === '') return
+    void followUp.send(question, text => { dispatch({ type: 'followUpDelta', text }) }).then((outcome) => {
+      if (outcome.kind === 'settled') dispatch({ type: 'followUpSettled', now: Date.now() })
+      else if (outcome.kind === 'failed') dispatch({ type: 'followUpFailed', message: outcome.message, now: Date.now() })
+    })
+  }, [dispatch, focusDrill, followUp])
+
+  /** Throw the drafted follow-up away and return to the ready prompt. */
+  const clearFollowUpDraft = useCallback(() => {
+    dispatch({ type: 'clearFollowUpDraft', now: Date.now() })
+    focusDrill()
+  }, [dispatch, focusDrill])
+
+  /** Start the same scenario over as a brand-new attempt. */
+  const redrill = useCallback(() => {
+    pttRef.current.abort()
+    pttRef.current.drop()
+    submittedRef.current = null
+    setResponse('')
+    responseRef.current = ''
+    dispatch({ type: 'redrill', now: Date.now() })
+    onRedrill?.()
+    focusDrill()
+  }, [dispatch, focusDrill, onRedrill])
+
   // The drill owns the keyboard while it is on screen.
   useEffect(() => { containerRef.current?.focus() }, [])
 
-  // A held primary button also finishes when the pointer is released outside it.
+  // A held primary button also finishes when the pointer is released outside it,
+  // in either the formal turn or the follow-up recorder.
+  const releaseActiveRef = useRef<() => void>(() => {})
+  releaseActiveRef.current = () => {
+    if (stateRef.current.phase === 'follow_up_recording') releaseFollowUp()
+    else releaseToTalk()
+  }
   useEffect(() => {
     if (!ptt.recording) return
-    const finish = (): void => { releaseToTalk() }
+    const finish = (): void => { releaseActiveRef.current() }
     window.addEventListener('pointerup', finish)
     window.addEventListener('pointercancel', finish)
     return () => {
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
     }
-  }, [releaseToTalk, ptt.recording])
+  }, [ptt.recording])
 
   // Losing the page must release the microphone and abort recognition at once.
   useEffect(() => {
     if (voice === undefined) return
     const interrupt = (): void => {
       const current = stateRef.current
+      if (current.phase === 'follow_up_recording') {
+        pttRef.current.abort()
+        dispatch({ type: 'cancelFollowUpRecording', now: Date.now() })
+        return
+      }
       if (current.phase === 'speaking') {
         pttRef.current.abort()
         dispatch({ type: 'cancelSpeaking', waitTimeMs: current.waitTimeMs, now: Date.now(), notice: null })
@@ -368,6 +510,18 @@ export function DrillWorkspace({
     return () => { window.clearInterval(timer) }
   }, [dispatch, state.phase, state.phaseEnteredAt])
 
+  // A follow-up recording stops by itself at its cap and transcribes the take.
+  useEffect(() => {
+    if (state.phase !== 'follow_up_recording') return
+    const enteredAt = state.phaseEnteredAt
+    const timer = window.setInterval(() => {
+      if (Date.now() - enteredAt < DRILL_CONSTANTS.MAX_FOLLOWUP_MS) return
+      window.clearInterval(timer)
+      releaseFollowUp()
+    }, TIMER_TICK_MS)
+    return () => { window.clearInterval(timer) }
+  }, [releaseFollowUp, state.phase, state.phaseEnteredAt])
+
   // Keyboard mode starts typing the moment the response clock opens; the voice
   // transcript deliberately leaves focus on the drill so Space submits at once.
   useEffect(() => {
@@ -382,12 +536,14 @@ export function DrillWorkspace({
     focusDrill()
   }, [focusDrill, state.phase, state.transcript])
 
-  // The review turns the phase: a failed evaluation freezes the attempt, and a
-  // retry that reached the Host re-opens the stream panel.
+  // The review turns the phase: a failed evaluation freezes the attempt, a
+  // completed one opens the follow-up loop, and a retry re-opens the stream panel.
   useEffect(() => {
     if (review === undefined) return
     if (review.status === 'failed') dispatch({ type: 'evaluationFailed', now: Date.now() })
-    else if (state.phase === 'failed') dispatch({ type: 'evaluationResumed', now: Date.now() })
+    else if (review.status === 'completed' && state.phase === 'evaluating') {
+      dispatch({ type: 'reviewSettled', now: Date.now() })
+    } else if (state.phase === 'failed') dispatch({ type: 'evaluationResumed', now: Date.now() })
   }, [dispatch, review, state.phase])
 
   // One submission per attempt, handed to the injected port.
@@ -485,9 +641,32 @@ export function DrillWorkspace({
         onRetry?.()
         focusDrill()
         return
+      case 'follow_up_ready':
+        if (voiceMode) pressFollowUp()
+        else onNavigate(1)
+        return
+      case 'follow_up_draft':
+        sendFollowUp()
+        return
+      case 'follow_up_recording':
+      case 'follow_up_streaming':
+        return
       default:
     }
-  }, [dispatch, focusDrill, onRetry, pressToTalk, state.phase, state.phaseEnteredAt, submit, submitEditing, voiceMode])
+  }, [
+    dispatch,
+    focusDrill,
+    onNavigate,
+    onRetry,
+    pressFollowUp,
+    pressToTalk,
+    sendFollowUp,
+    state.phase,
+    state.phaseEnteredAt,
+    submit,
+    submitEditing,
+    voiceMode,
+  ])
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     if (isComposing(event)) return
@@ -510,10 +689,18 @@ export function DrillWorkspace({
           case 'speaking':
           case 'transcribing':
           case 'evaluating':
+          case 'follow_up_recording':
+          case 'follow_up_streaming':
             // Voice finishes on keyup; the keyboard submits with Enter.
             return
           case 'failed':
             primary()
+            return
+          case 'follow_up_ready':
+            primary()
+            return
+          case 'follow_up_draft':
+            sendFollowUp()
             return
           default:
             if (voiceMode) {
@@ -529,9 +716,20 @@ export function DrillWorkspace({
         submit()
         return
       case 'Escape':
-        if (state.phase !== 'transcribing') return
-        event.preventDefault()
-        cancelTranscription()
+        if (state.phase === 'transcribing') {
+          event.preventDefault()
+          cancelTranscription()
+          return
+        }
+        if (state.phase === 'follow_up_recording') {
+          event.preventDefault()
+          cancelFollowUp()
+          return
+        }
+        if (state.phase === 'follow_up_draft') {
+          event.preventDefault()
+          clearFollowUpDraft()
+        }
         return
       case 'ArrowLeft':
         event.preventDefault()
@@ -543,31 +741,67 @@ export function DrillWorkspace({
         return
       default:
     }
-  }, [cancelTranscription, onNavigate, primary, pressToTalk, state.phase, submit, submitEditing, voiceMode])
+  }, [
+    cancelFollowUp,
+    cancelTranscription,
+    clearFollowUpDraft,
+    onNavigate,
+    pressFollowUp,
+    pressToTalk,
+    primary,
+    sendFollowUp,
+    state.phase,
+    submit,
+    submitEditing,
+    voiceMode,
+  ])
 
   /** Releasing Space ends the recording, mirroring the primary button's release. */
   const handleKeyUp = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     if (event.key !== ' ' || !voiceMode) return
     if (isComposing(event)) return
+    if (stateRef.current.phase === 'follow_up_recording') {
+      releaseFollowUp()
+      return
+    }
     releaseToTalk()
-  }, [releaseToTalk, voiceMode])
+  }, [releaseFollowUp, releaseToTalk, voiceMode])
 
   const handlePrimaryPointerDown = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!voiceMode) return
     // Keep the press from moving focus off the drill and losing the next shortcut.
     event.preventDefault()
+    if (stateRef.current.phase === 'follow_up_ready') {
+      // No pointer capture: dragging out of the button is the cancel gesture.
+      followUpPointer.current = true
+      pressFollowUp()
+      return
+    }
+    followUpPointer.current = false
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
       // Pointer capture is best effort; the window release listener is the fallback.
     }
     pressToTalk()
-  }, [pressToTalk, voiceMode])
+  }, [pressFollowUp, pressToTalk, voiceMode])
 
   const handlePrimaryPointerUp = useCallback(() => {
     if (!voiceMode) return
+    if (stateRef.current.phase === 'follow_up_recording') {
+      followUpPointer.current = false
+      releaseFollowUp()
+      return
+    }
     releaseToTalk()
-  }, [releaseToTalk, voiceMode])
+  }, [releaseFollowUp, releaseToTalk, voiceMode])
+
+  /** Dragging out of the primary button cancels a pointer-started follow-up. */
+  const handlePrimaryPointerLeave = useCallback(() => {
+    if (!followUpPointer.current || stateRef.current.phase !== 'follow_up_recording') return
+    followUpPointer.current = false
+    cancelFollowUp()
+  }, [cancelFollowUp])
 
   const handleResponseKeyDown = useCallback((event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (isComposing(event)) return
@@ -598,19 +832,23 @@ export function DrillWorkspace({
   }, [])
 
   const timer = timerFace(state.phase, state.waitTimeMs, state.speakingTimeMs)
+  const followUpVisible = isFollowUpPhase(state.phase)
+  // A settled verdict moves into the follow-up panel, which reads it back from
+  // storage instead of keeping the now-finished review stream mounted.
   const reviewing = state.phase === 'evaluating' || state.phase === 'failed'
   const entry = PRIMARY_FACES[state.phase]
   const face = entry === undefined ? undefined : voiceMode ? entry.voice ?? entry : entry
   const revealedPrefix = revealedText(state)
   const cardsVisible = state.phase !== 'comprehending'
-  const responseVisible = voiceMode
+  const responseVisible = !followUpVisible && (voiceMode
     ? state.phase === 'editing' || reviewing
-    : state.phase === 'speaking' || reviewing
+    : state.phase === 'speaking' || reviewing)
   const responseDisabled = voiceMode ? state.phase !== 'editing' : state.phase !== 'speaking'
   const frozenWaitVisible = state.phase === 'speaking'
     || state.phase === 'transcribing'
     || state.phase === 'editing'
     || state.phase === 'failed'
+    || followUpVisible
 
   return (
     <section
@@ -716,6 +954,32 @@ export function DrillWorkspace({
 
             {reviewing ? <AttemptReviewPanel review={review} t={t} onRetry={onRetry} /> : null}
 
+            {isFollowUpPhase(state.phase)
+              ? (
+                <FollowUpPanel
+                  t={t}
+                  detail={followUp.detail}
+                  missing={followUp.missing}
+                  error={followUp.error}
+                  messages={followUp.messages}
+                  phase={state.phase}
+                  draft={state.followUpDraft}
+                  reply={state.followUpReply}
+                  notice={state.followUpError}
+                  savingNote={followUp.savingNote}
+                  onDraftChange={text => { dispatch({ type: 'setFollowUpDraft', text }) }}
+                  onOpenDraft={() => {
+                    dispatch({ type: 'openFollowUpDraft', now: Date.now() })
+                    focusDrill()
+                  }}
+                  onSend={sendFollowUp}
+                  onClearDraft={clearFollowUpDraft}
+                  onSaveNote={note => { void followUp.saveNote(note) }}
+                  onRedrill={redrill}
+                />
+              )
+              : null}
+
             {responseVisible
               ? (
                 <section className={styles.section}>
@@ -814,8 +1078,19 @@ export function DrillWorkspace({
             onPointerDown={handlePrimaryPointerDown}
             onPointerUp={handlePrimaryPointerUp}
             onPointerCancel={handlePrimaryPointerUp}
+            onPointerOut={(event) => {
+              const next = event.relatedTarget
+              if (next instanceof Node && event.currentTarget.contains(next)) return
+              handlePrimaryPointerLeave()
+            }}
             onClick={() => {
-              if (!voiceMode || state.phase === 'comprehending' || state.phase === 'editing' || state.phase === 'failed') {
+              if (
+                !voiceMode
+                || state.phase === 'comprehending'
+                || state.phase === 'editing'
+                || state.phase === 'failed'
+                || state.phase === 'follow_up_draft'
+              ) {
                 primary()
                 return
               }

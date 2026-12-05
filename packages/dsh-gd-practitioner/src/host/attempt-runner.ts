@@ -28,8 +28,6 @@ import type { ScenarioDeck } from './schemas.js'
 
 /** Tools the Coach Agent may call: the plugin's own read/note surface. */
 const COACH_TOOLS = ['gd_practice'] as const
-/** System-prompt section name of the Coach Agent. */
-const COACH_PROMPT_SECTION = 'gd-coach'
 /** Why a review never reached storage. */
 const SETTLE_FAILED = 'settle_failed'
 
@@ -80,6 +78,9 @@ export interface CoachAgentHandle {
   dispose(): Promise<void>
 }
 
+/** Association name of the Coach Agent's complete system prompt. */
+export const COACH_PROMPT_SECTION = 'gd-coach'
+
 /** The agent-scoped services a Coach Session is composed from. */
 export interface CoachSetupContext {
   readonly systemPrompt: {
@@ -118,9 +119,18 @@ export interface CoachAgentOptions {
   readonly maxTokens?: number
 }
 
-/** The `ctx.agents` registry facet the runner creates Sessions with. */
+/** Options of one Coach Session resume. */
+export interface CoachResumeOptions {
+  resumeSessionId: string
+  agentOptions?: { provider?: string; model?: string; reasoningEffort?: string; maxTokens?: number }
+  setup(agentCtx: CoachSetupContext, agent: CoachAgent): void
+}
+
+/** The `ctx.agents` registry facet the runner creates and resumes Sessions with. */
 export interface CoachAgents {
   create(options: CoachCreateOptions): Promise<CoachAgentHandle>
+  /** Wake a persisted Coach Session; used only when a follow-up actually starts one. */
+  resume(options: CoachResumeOptions): Promise<CoachAgentHandle>
   /** Live Agent lookup, used to inherit the submitting Session's route. */
   get(sessionId: string): { readonly options: CoachAgentOptions } | undefined
 }
@@ -218,12 +228,43 @@ function releaseOnce(dispose: () => void): () => void {
   }
 }
 
+/**
+ * Install the Coach Agent's fixed scope: its complete system prompt, no runtime
+ * context, and only the plugin's own tool surface.
+ *
+ * Both the Turn 1 Session and a Session resumed for follow-ups compose through
+ * this one function, so the coach never changes voice mid-conversation.
+ * @param agentCtx - the unpublished agent scope.
+ * @param systemPrompt - the complete Coach system prompt.
+ */
+export function installCoachScope(agentCtx: CoachSetupContext, systemPrompt: string): void {
+  const disposeSection = agentCtx.systemPrompt.section({
+    name: COACH_PROMPT_SECTION,
+    order: 0,
+    text: systemPrompt,
+    complete: true,
+  })
+  const restoreRuntimeContext = agentCtx.systemPrompt.suppressRuntimeContext()
+  const allowed = COACH_TOOLS.filter(name => agentCtx.tools.get(name) !== undefined)
+  const disposeTools = agentCtx.tools.restrict({ allow: allowed })
+  // The agent scope owns these: the handle itself is owned by the plugin
+  // fibre, so a plugin unload disposes the agent and unwinds them with it.
+  agentCtx.effect?.(
+    () => releaseOnce(() => {
+      disposeTools()
+      restoreRuntimeContext()
+      disposeSection()
+    }),
+    'gd-practitioner: coach agent setup',
+  )
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
 /** One user-role prompt message with a fresh identity. */
-function userMessage(text: string): CoachUserMessage {
+export function userMessage(text: string): CoachUserMessage {
   return {
     id: randomUUID(),
     role: 'user',
@@ -242,12 +283,99 @@ function reviewSubject(submission: DrillSubmissionInput): ReviewSubject {
   }
 }
 
+/** Why one Assistant turn ended, as far as the Host cares. */
+export interface TurnEndReason {
+  readonly kind: string
+  readonly message?: string
+}
+
 /** Read the end reason of one `turn/end` event without trusting its shape. */
-function turnEndReason(event: CoachSessionEvent): { kind: string; message?: string } {
+export function turnEndReason(event: CoachSessionEvent): TurnEndReason {
   const data = event.data as { reason?: { kind?: unknown; error?: { message?: unknown } } } | undefined
   const kind = typeof data?.reason?.kind === 'string' ? data.reason.kind : 'unknown'
   const message = typeof data?.reason?.error?.message === 'string' ? data.reason.error.message : undefined
   return message === undefined ? { kind } : { kind, message }
+}
+
+/** What one Coach turn's subscriber reacts to. */
+export interface CoachTurnHandlers {
+  /** One streamed text delta of the turn. */
+  onDelta(text: string): void
+  onTurnEnd(reason: TurnEndReason): void
+}
+
+/**
+ * Subscribe one Coach Session's streamed text and its turn boundary.
+ *
+ * Turn 1 and every follow-up listen through this one function, so a resubscribe
+ * cannot drift from the delta filter or the session identity check.
+ * @param agent - the live Coach Agent.
+ * @param sessionId - the Coach Session the events must belong to.
+ * @param handlers - the callbacks that receive deltas and the turn's end reason.
+ * @returns the disposer releasing both listeners.
+ */
+export function watchCoachTurn(
+  agent: CoachAgent,
+  sessionId: string,
+  handlers: CoachTurnHandlers,
+): () => void {
+  const offStream = agent.ctx.on('agent/assistant-stream', (payload) => {
+    if (payload.agent.id !== sessionId) return
+    const { frame } = payload
+    if (frame.type !== 'chunk' || frame.chunk.type !== 'text-delta') return
+    handlers.onDelta(frame.chunk.text ?? '')
+  })
+  const offTurn = agent.ctx.on('session/event', (session, event) => {
+    if (session.id !== sessionId || event.type !== 'turn/end') return
+    handlers.onTurnEnd(turnEndReason(event))
+  })
+  return () => {
+    offStream()
+    offTurn()
+  }
+}
+
+/**
+ * The Coach's model route: the configured one verbatim, otherwise the route of
+ * the outer host Session, reasoning effort untouched.
+ * @param ctx - Host context carrying `agentDefaultModel` as the last fallback.
+ * @param coach - route configuration from the plugin row.
+ * @param agents - live registry, whose Session options may supply the route.
+ * @param parentSessionId - outer host Session the attempt came from; empty when unknown.
+ * @returns the per-Session agent options, or `undefined` to accept the default.
+ */
+export function coachAgentOptions(
+  ctx: Context,
+  coach: CoachConfig,
+  agents: CoachAgents,
+  parentSessionId: string,
+): CoachCreateOptions['agentOptions'] {
+  const configured = coach.model
+  if (configured !== undefined) {
+    return {
+      provider: configured.provider,
+      model: configured.model,
+      ...configured.reasoningEffort === undefined ? {} : { reasoningEffort: configured.reasoningEffort },
+      ...configured.maxTokens === undefined ? {} : { maxTokens: configured.maxTokens },
+    }
+  }
+  const outer = parentSessionId === '' ? undefined : agents.get(parentSessionId)?.options
+  if (outer?.provider !== undefined && outer.model !== undefined) {
+    return {
+      provider: outer.provider,
+      model: outer.model,
+      ...outer.reasoningEffort === undefined ? {} : { reasoningEffort: outer.reasoningEffort },
+      ...outer.maxTokens === undefined ? {} : { maxTokens: outer.maxTokens },
+    }
+  }
+  const defaults = ctx.get('agentDefaultModel') as AgentDefaultModel | undefined
+  if (defaults === undefined) return undefined
+  const selected = defaults.currentSelection()
+  return {
+    provider: selected.provider,
+    model: selected.model,
+    ...selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort },
+  }
 }
 
 /**
@@ -444,40 +572,17 @@ export class AttemptRunner {
     run: ReviewRun,
     handleRef: CoachHandleRef,
   ): void {
-    const disposeSection = agentCtx.systemPrompt.section({
-      name: COACH_PROMPT_SECTION,
-      order: 0,
-      text: systemPrompt,
-      complete: true,
-    })
-    const restoreRuntimeContext = agentCtx.systemPrompt.suppressRuntimeContext()
-    const allowed = COACH_TOOLS.filter(name => agentCtx.tools.get(name) !== undefined)
-    const disposeTools = agentCtx.tools.restrict({ allow: allowed })
-    // The agent scope owns these: the handle itself is owned by the plugin
-    // fibre, so a plugin unload disposes the agent and unwinds them with it.
-    agentCtx.effect?.(
-      () => releaseOnce(() => {
-        disposeTools()
-        restoreRuntimeContext()
-        disposeSection()
-      }),
-      'gd-practitioner: coach agent setup',
-    )
+    installCoachScope(agentCtx, systemPrompt)
 
-    agent.ctx.on('agent/assistant-stream', (payload) => {
-      if (payload.agent.id !== attempt.sessionId) return
-      const { frame } = payload
-      if (frame.type !== 'chunk' || frame.chunk.type !== 'text-delta') return
-      run.push(frame.chunk.text ?? '')
-    })
-
-    agent.ctx.on('session/event', (session, event) => {
-      if (session.id !== attempt.sessionId || event.type !== 'turn/end') return
-      const handle = handleRef.handle
-      if (handle === undefined) return
-      void this.settle(attempt, run, turnEndReason(event), handle).catch((error: unknown) => {
-        this.ctx.logger.error(error)
-      })
+    watchCoachTurn(agent, attempt.sessionId, {
+      onDelta: text => run.push(text),
+      onTurnEnd: reason => {
+        const handle = handleRef.handle
+        if (handle === undefined) return
+        void this.settle(attempt, run, reason, handle).catch((error: unknown) => {
+          this.ctx.logger.error(error)
+        })
+      },
     })
   }
 
@@ -565,32 +670,7 @@ export class AttemptRunner {
    * of the Session the attempt came from, reasoning effort untouched.
    */
   private agentOptions(parentSessionId: string): CoachCreateOptions['agentOptions'] {
-    const configured = this.deps.coach.model
-    if (configured !== undefined) {
-      return {
-        provider: configured.provider,
-        model: configured.model,
-        ...configured.reasoningEffort === undefined ? {} : { reasoningEffort: configured.reasoningEffort },
-        ...configured.maxTokens === undefined ? {} : { maxTokens: configured.maxTokens },
-      }
-    }
-    const outer = parentSessionId === '' ? undefined : this.agents().get(parentSessionId)?.options
-    if (outer?.provider !== undefined && outer.model !== undefined) {
-      return {
-        provider: outer.provider,
-        model: outer.model,
-        ...outer.reasoningEffort === undefined ? {} : { reasoningEffort: outer.reasoningEffort },
-        ...outer.maxTokens === undefined ? {} : { maxTokens: outer.maxTokens },
-      }
-    }
-    const defaults = this.ctx.get('agentDefaultModel') as AgentDefaultModel | undefined
-    if (defaults === undefined) return undefined
-    const selected = defaults.currentSelection()
-    return {
-      provider: selected.provider,
-      model: selected.model,
-      ...selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort },
-    }
+    return coachAgentOptions(this.ctx, this.deps.coach, this.agents(), parentSessionId)
   }
 
   /** The agent registry; the plugin row refuses to load without it. */

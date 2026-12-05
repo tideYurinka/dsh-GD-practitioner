@@ -4,18 +4,19 @@
  * DOM, React, or a real clock. Time is an input, never a hidden clock read, and
  * the only side effect (timers, focus, submission) lives in the view.
  *
- * This module declares the full twelve-phase `DrillPhase` contract. The loop
- * implemented here covers the pure keyboard turn (`comprehending` → `revealing`
- * → `waiting` → `speaking` → `evaluating`) and the voice turn's extra legs
- * (`transcribing` → `editing`), where the recognized transcript is reviewed
- * before submission. Timers freeze the moment a recording ends, so recognition
- * latency never counts as speaking time.
+ * The loop covers the pure keyboard turn (`comprehending` → `revealing` →
+ * `waiting` → `speaking` → `evaluating`), the voice turn's extra legs
+ * (`transcribing` → `editing`) where the recognized transcript is reviewed
+ * before submission, and the post-review follow-up loop (`follow_up_ready` →
+ * `follow_up_recording` → `follow_up_draft` → `follow_up_streaming`). Timers
+ * freeze the moment a recording ends, so recognition latency never counts as
+ * speaking time.
  */
 
 /**
- * Tuning values of the drill contract. The keyboard loop reads the reveal
- * debounce and the speaking limit; the voice Push-to-Talk and follow-up phases
- * own the remaining three.
+ * Tuning values of the drill contract: the reveal debounce, the Push-to-Talk
+ * tap guard, the follow-up short/long press threshold, and the two auto-stop
+ * caps of a formal turn and a follow-up recording.
  */
 export const DRILL_CONSTANTS = {
   /** A jump-in this soon after the reveal starts is a mis-click. */
@@ -104,6 +105,12 @@ export interface DrillState {
   readonly transcript: string
   /** Why the last transcription produced no usable text; a retry clears it. */
   readonly transcriptError: string | null
+  /** Follow-up question being drafted or sent. */
+  readonly followUpDraft: string
+  /** Latest streamed follow-up reply. */
+  readonly followUpReply: string
+  /** Why the last follow-up recording or reply failed. */
+  readonly followUpError: string | null
 }
 
 /** Commands the view dispatches; every phase-entry carries the clock reading. */
@@ -134,6 +141,27 @@ export type DrillAction =
   | { type: 'submitEditing'; transcript: string; now: number }
   | { type: 'evaluationFailed'; now: number }
   | { type: 'evaluationResumed'; now: number }
+  /** Turn 1 settled: the attempt becomes playable and accepts follow-ups. */
+  | { type: 'reviewSettled'; now: number }
+  /** The learner pressed to hold a voice follow-up. */
+  | { type: 'startFollowUpRecording'; now: number }
+  /** Esc, blur, or a drag out of the button cancelled the follow-up recording. */
+  | { type: 'cancelFollowUpRecording'; now: number }
+  /** The follow-up recording was transcribed. */
+  | { type: 'followUpTranscribed'; question: string; now: number }
+  /** Type a follow-up instead of speaking it. */
+  | { type: 'openFollowUpDraft'; now: number }
+  /** Recognition produced nothing usable; the draft opens for typing instead. */
+  | { type: 'failFollowUpTranscription'; message: string; now: number }
+  | { type: 'setFollowUpDraft'; text: string }
+  /** Esc in the draft clears it and goes back to follow-up-ready. */
+  | { type: 'clearFollowUpDraft'; now: number }
+  | { type: 'submitFollowUp'; now: number }
+  | { type: 'followUpDelta'; text: string }
+  | { type: 'followUpSettled'; now: number }
+  | { type: 'followUpFailed'; message: string; now: number }
+  /** Start the same scenario over; the next submission appends a new attempt. */
+  | { type: 'redrill'; now: number }
 
 /** Words of one turn, as the paced reveal counts them. */
 function splitWords(text: string): string[] {
@@ -179,6 +207,14 @@ export function isArrowBlocked(phase: DrillPhase): boolean {
   return phase === 'speaking' || phase === 'transcribing' || phase === 'editing'
 }
 
+/** Whether the drill is in the post-review follow-up loop. */
+export function isFollowUpPhase(phase: DrillPhase): boolean {
+  return phase === 'follow_up_ready'
+    || phase === 'follow_up_recording'
+    || phase === 'follow_up_draft'
+    || phase === 'follow_up_streaming'
+}
+
 /** Wait-latency band: the faster the reaction, the greener the timer. */
 export function waitBand(ms: number): TimerBand {
   if (ms <= 2_000) return 'green'
@@ -221,6 +257,9 @@ export function createDrillState(input: {
     notice: null,
     transcript: '',
     transcriptError: null,
+    followUpDraft: '',
+    followUpReply: '',
+    followUpError: null,
   }
 }
 
@@ -229,6 +268,26 @@ export function reduceDrill(state: DrillState, action: DrillAction): DrillState 
   switch (action.type) {
     case 'setWpm':
       return { ...state, wpm: action.wpm }
+
+    case 'redrill':
+      // The same card starts over; the Host appends a brand-new attempt on submit.
+      return {
+        ...state,
+        phase: 'comprehending',
+        phaseEnteredAt: action.now,
+        comprehensionTimeMs: 0,
+        revealedWordCount: 0,
+        waitTimeMs: 0,
+        speakingTimeMs: 0,
+        interruptedEarly: false,
+        submission: null,
+        notice: null,
+        transcript: '',
+        transcriptError: null,
+        followUpDraft: '',
+        followUpReply: '',
+        followUpError: null,
+      }
 
     case 'finishComprehending': {
       if (state.phase !== 'comprehending') return state
@@ -310,6 +369,115 @@ export function reduceDrill(state: DrillState, action: DrillAction): DrillState 
     case 'evaluationResumed': {
       if (state.phase !== 'failed') return state
       return { ...state, phase: 'evaluating', phaseEnteredAt: action.now }
+    }
+
+    case 'reviewSettled': {
+      if (state.phase !== 'evaluating') return state
+      return {
+        ...state,
+        phase: 'follow_up_ready',
+        phaseEnteredAt: action.now,
+        followUpDraft: '',
+        followUpReply: '',
+        followUpError: null,
+      }
+    }
+
+    case 'startFollowUpRecording': {
+      if (state.phase !== 'follow_up_ready') return state
+      return { ...state, phase: 'follow_up_recording', phaseEnteredAt: action.now, followUpError: null }
+    }
+
+    case 'cancelFollowUpRecording': {
+      if (state.phase !== 'follow_up_recording') return state
+      return { ...state, phase: 'follow_up_ready', phaseEnteredAt: action.now, followUpError: null }
+    }
+
+    case 'openFollowUpDraft': {
+      if (state.phase !== 'follow_up_ready') return state
+      return {
+        ...state,
+        phase: 'follow_up_draft',
+        phaseEnteredAt: action.now,
+        followUpDraft: '',
+        followUpReply: '',
+        followUpError: null,
+      }
+    }
+
+    case 'followUpTranscribed': {
+      if (state.phase !== 'follow_up_recording') return state
+      return {
+        ...state,
+        phase: 'follow_up_draft',
+        phaseEnteredAt: action.now,
+        followUpDraft: action.question.trim(),
+        followUpReply: '',
+        followUpError: null,
+      }
+    }
+
+    case 'failFollowUpTranscription': {
+      if (state.phase !== 'follow_up_recording') return state
+      // The draft still opens: a failed take must not strand the follow-up.
+      return {
+        ...state,
+        phase: 'follow_up_draft',
+        phaseEnteredAt: action.now,
+        followUpDraft: '',
+        followUpReply: '',
+        followUpError: action.message,
+      }
+    }
+
+    case 'setFollowUpDraft': {
+      if (state.phase !== 'follow_up_draft') return state
+      return { ...state, followUpDraft: action.text }
+    }
+
+    case 'clearFollowUpDraft': {
+      if (state.phase !== 'follow_up_draft') return state
+      return {
+        ...state,
+        phase: 'follow_up_ready',
+        phaseEnteredAt: action.now,
+        followUpDraft: '',
+        followUpError: null,
+      }
+    }
+
+    case 'submitFollowUp': {
+      if (state.phase !== 'follow_up_draft') return state
+      if (state.followUpDraft.trim() === '') return { ...state, notice: 'empty_response' }
+      return {
+        ...state,
+        phase: 'follow_up_streaming',
+        phaseEnteredAt: action.now,
+        followUpDraft: '',
+        followUpReply: '',
+        followUpError: null,
+        notice: null,
+      }
+    }
+
+    case 'followUpDelta': {
+      if (state.phase !== 'follow_up_streaming') return state
+      return { ...state, followUpReply: state.followUpReply + action.text }
+    }
+
+    case 'followUpSettled': {
+      if (state.phase !== 'follow_up_streaming') return state
+      return { ...state, phase: 'follow_up_ready', phaseEnteredAt: action.now, followUpError: null }
+    }
+
+    case 'followUpFailed': {
+      if (state.phase !== 'follow_up_streaming') return state
+      return {
+        ...state,
+        phase: 'follow_up_ready',
+        phaseEnteredAt: action.now,
+        followUpError: action.message,
+      }
     }
 
     case 'finishSpeaking': {

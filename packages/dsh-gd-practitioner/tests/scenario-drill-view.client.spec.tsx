@@ -6,10 +6,12 @@ import { ScenarioDrillView } from '../src/client/ScenarioDrillView.js'
 import type { DrillTranslate, GdPracticePort, RemoteResultLike } from '../src/client/remote-port.js'
 import { loadDecks } from '../src/host/deck-loader.js'
 import type {
+  AttemptDetail,
   AttemptStreamEvent,
   DeckCatalog,
   DrillAttempt,
   DrillSubmissionInput,
+  FollowUpStreamEvent,
   ScenarioDetail,
 } from '../src/shared/contract.js'
 import en from '../locale/en.json'
@@ -134,6 +136,18 @@ function fixturePort(
     listAttempts: () => ok([]),
     deleteDrillAttempt: () => ok(false),
     followStore: () => (async function* empty() { /* no history stream in these cases */ })(),
+    getAttemptDetail: (attemptId): Promise<RemoteResultLike<AttemptDetail | null>> => ok({
+      attempt: options.attempt ?? attemptRecord({
+        id: attemptId,
+        status: 'completed',
+        evaluation: { overallSummary: 'Solid.', dimensions: [], rawMarkdown: '## Overall\nSolid stance.' },
+      }),
+      followUps: [],
+    }),
+    sendFollowUp: (): AsyncIterable<FollowUpStreamEvent> =>
+      (async function* empty() { /* no follow-up in this test */ })(),
+    releaseAttemptHandle: () => ok(undefined),
+    updateAttemptNote: (attemptId, note) => ok(attemptRecord({ id: attemptId, userNote: note })),
   }
   return port
 }
@@ -341,6 +355,10 @@ describe('Scenario Drill view', () => {
       listAttempts: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       deleteDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       followStore: () => (async function* empty() { /* no stream while the carrier is down */ })(),
+      getAttemptDetail: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
+      sendFollowUp: () => (async function* empty() { /* no follow-up while the carrier is down */ })(),
+      releaseAttemptHandle: () => Promise.resolve({ ok: true, value: undefined }),
+      updateAttemptNote: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
     }
     render(<ScenarioDrillView t={translator('en')} port={failing} />)
 
@@ -765,8 +783,9 @@ describe('Coach review', () => {
       }),
     })
     await flush()
-    expect(screen.getByTestId('gd-review').getAttribute('data-status')).toBe('completed')
-    expect(screen.getByTestId('gd-review-text').textContent).toBe('## Overall\nSolid stance.')
+    expect(phase()).toBe('follow_up_ready')
+    // The settled verdict moves into the follow-up panel, read back from storage.
+    expect(screen.getByTestId('gd-follow-up-verdict').textContent).toBe('## Overall\nSolid stance.')
   })
 
   it('freezes a failed review with its timings and retries it from the same dock button', async () => {

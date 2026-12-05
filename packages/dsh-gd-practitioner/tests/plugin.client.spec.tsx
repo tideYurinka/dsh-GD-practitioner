@@ -149,6 +149,10 @@ describe('Scenario Drill browser plugin', () => {
       ['gdPractice', 'listAttempts', ['deckId', 'limit'], 'direct', 'unary', null],
       ['gdPractice', 'deleteDrillAttempt', ['attemptId'], 'direct', 'unary', null],
       ['gdPractice', 'followStore', ['deckId'], 'direct', 'stream', 'signal'],
+      ['gdPractice', 'getAttemptDetail', ['attemptId'], 'direct', 'unary', null],
+      ['gdPractice', 'sendFollowUp', ['attemptId', 'question'], 'direct', 'stream', 'signal'],
+      ['gdPractice', 'releaseAttemptHandle', ['attemptId'], 'direct', 'unary', null],
+      ['gdPractice', 'updateAttemptNote', ['attemptId', 'note'], 'direct', 'unary', null],
     ])
   })
 
@@ -170,6 +174,10 @@ describe('Scenario Drill browser plugin', () => {
         listAttempts: () => Promise.resolve({ ok: true, value: [] }),
         deleteDrillAttempt: () => Promise.resolve({ ok: true, value: false }),
         followStore: () => (async function* empty() { /* no history stream in this test */ })(),
+        getAttemptDetail: () => Promise.resolve({ ok: true, value: null }),
+        sendFollowUp: () => (async function* empty() { /* no follow-up in this test */ })(),
+        releaseAttemptHandle: () => Promise.resolve({ ok: true, value: undefined }),
+        updateAttemptNote: () => Promise.reject(new Error('this test never notes')),
       }
       const { ctx, registrations, remote } = createClientContext({ port })
       remote.speech = createFakeSpeech().port
@@ -235,6 +243,10 @@ describe('Scenario Drill browser plugin', () => {
         listAttempts: () => Promise.resolve({ ok: true, value: [] }),
         deleteDrillAttempt: () => Promise.resolve({ ok: true, value: false }),
         followStore: () => (async function* empty() { /* no history stream in this test */ })(),
+        getAttemptDetail: () => Promise.resolve({ ok: true, value: null }),
+        sendFollowUp: () => (async function* empty() { /* no follow-up in this test */ })(),
+        releaseAttemptHandle: () => Promise.resolve({ ok: true, value: undefined }),
+        updateAttemptNote: () => Promise.reject(new Error('this test never notes')),
       }
       const { ctx, registrations } = createClientContext({ port })
       await apply(ctx)

@@ -129,6 +129,9 @@ export interface ScenarioDetail {
   speakingCards: SpeakingCardView[]
 }
 
+/** Longest personal review note an attempt accepts, in characters. */
+export const MAX_ATTEMPT_NOTE_LENGTH = 4_000
+
 /** Where one Drill Attempt stands: in flight, evaluated, or awaiting a retry. */
 export type DrillAttemptStatus = 'submitting' | 'completed' | 'failed'
 
@@ -246,3 +249,28 @@ export type DrillStoreEvent =
     readonly attempts: readonly DrillAttemptSummary[]
   }
   | { readonly kind: 'reload'; readonly deckId: string }
+
+/** One follow-up exchange as the Coach Session recorded it. */
+export interface FollowUpMessage {
+  role: 'user' | 'assistant'
+  text: string
+}
+
+/**
+ * A stored attempt together with the follow-up conversation its Coach Session
+ * already holds. Reading this never wakes the Agent.
+ */
+export interface AttemptDetail {
+  attempt: DrillAttempt
+  /** Follow-up questions and answers, oldest first, without the Turn 1 review. */
+  followUps: FollowUpMessage[]
+}
+
+/**
+ * One item of a follow-up stream: the next piece of the coach's reply, then the
+ * attempt with its incremented follow-up count once the turn has settled.
+ */
+export type FollowUpStreamEvent =
+  | { readonly kind: 'delta'; readonly text: string }
+  | { readonly kind: 'settled'; readonly attempt: DrillAttempt }
+  | { readonly kind: 'failed'; readonly message: string }

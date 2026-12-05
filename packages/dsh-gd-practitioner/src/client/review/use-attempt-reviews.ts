@@ -41,6 +41,8 @@ export interface AttemptReviews {
   byScenario: ReadonlyMap<string, AttemptReview>
   submit(deckId: string, submission: DrillSubmissionInput, parentSessionId: string): void
   retry(reviewKey: string): void
+  /** Forget the visible review so a re-drill appends a brand-new attempt. */
+  reset(reviewKey: string): void
 }
 
 function messageOf(error: unknown): string {
@@ -142,6 +144,20 @@ export function useAttemptReviews(port: GdPracticePort | undefined): AttemptRevi
     })()
   }, [follow, port, send, subscribe, update])
 
+  /**
+   * Drop one card's visible review. The stored attempt and its Coach Session
+   * stay untouched: a re-drill is a new attempt, not an edit of the old one.
+   */
+  const reset = useCallback((reviewKey: string): void => {
+    subscriptions.current.get(reviewKey)?.abort()
+    subscriptions.current.delete(reviewKey)
+    submitted.current.delete(reviewKey)
+    const next = new Map(reviews.current)
+    next.delete(reviewKey)
+    reviews.current = next
+    setByScenario(next)
+  }, [])
+
   // Unmounting this view ends its subscriptions; the Host keeps evaluating.
   useEffect(() => {
     const live = subscriptions.current
@@ -151,5 +167,5 @@ export function useAttemptReviews(port: GdPracticePort | undefined): AttemptRevi
     }
   }, [])
 
-  return { byScenario, submit, retry }
+  return { byScenario, submit, retry, reset }
 }

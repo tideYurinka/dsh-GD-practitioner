@@ -144,6 +144,28 @@ function rubricBlock(deck: ScenarioDeck): string[] {
 }
 
 /**
+ * Assemble one follow-up question for an attempt whose Turn 1 is already final.
+ *
+ * The rules live in the message, not the system prompt, because the same Coach
+ * Session answers both turns and Turn 1's structured verdict must not repeat.
+ * The reply follows the question's language rather than the configured review
+ * language: a learner may switch languages between the drill and the question.
+ * @param question - what the learner asked.
+ * @returns the complete follow-up user message text.
+ */
+export function buildFollowUpPrompt(question: string): string {
+  return [
+    '## Follow-up question',
+    question,
+    '',
+    'Reply with coaching the learner can use immediately:',
+    '- Reply in the language of the question above, and keep every spoken English example in natural B2+/C1 English.',
+    '- Stay within 80 words.',
+    '- Do not re-score the attempt and do not return a json block; the Turn 1 verdict is final.',
+  ].join('\n')
+}
+
+/**
  * Assemble the Turn 1 user message for one Drill Attempt.
  * @param input - scenario material, the reviewable submission, and the language.
  * @returns the complete user message text.

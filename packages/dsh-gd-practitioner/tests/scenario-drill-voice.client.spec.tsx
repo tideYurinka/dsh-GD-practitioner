@@ -7,7 +7,14 @@ import type { DrillTranslate, GdPracticePort, RemoteResultLike } from '../src/cl
 import type { SpeechCatalogLike, SpeechPort } from '../src/client/speech/speech-port.js'
 import type { VoiceAudioPort } from '../src/client/voice/capture.js'
 import { loadDecks } from '../src/host/deck-loader.js'
-import type { DeckCatalog, DrillAttempt, DrillSubmissionInput, ScenarioDetail } from '../src/shared/contract.js'
+import type {
+  AttemptDetail,
+  DeckCatalog,
+  DrillAttempt,
+  DrillSubmissionInput,
+  FollowUpStreamEvent,
+  ScenarioDetail,
+} from '../src/shared/contract.js'
 import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 import { createFixtureWorkspace, createNodeDeckFs, type FixtureWorkspace } from './support/fixture-decks.js'
@@ -78,6 +85,16 @@ function fixturePort(
     listAttempts: () => ok([]),
     deleteDrillAttempt: () => ok(false),
     followStore: () => (async function* empty() { /* no history stream in the voice tests */ })(),
+    getAttemptDetail: (attemptId): Promise<RemoteResultLike<AttemptDetail | null>> =>
+      ok({ attempt: { ...storedAttempt('sample-deck', {} as DrillSubmissionInput, ''), id: attemptId }, followUps: [] }),
+    sendFollowUp: (): AsyncIterable<FollowUpStreamEvent> =>
+      (async function* empty() { /* no follow-up in the voice tests */ })(),
+    releaseAttemptHandle: () => ok(undefined),
+    updateAttemptNote: (attemptId, note) => ok({
+      ...storedAttempt('sample-deck', {} as DrillSubmissionInput, ''),
+      id: attemptId,
+      userNote: note,
+    }),
   }
   return port
 }

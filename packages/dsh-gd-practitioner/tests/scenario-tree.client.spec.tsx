@@ -225,6 +225,10 @@ class SharedHost {
       },
       followStore: (deckId, signal) =>
         this.feed.follow(deckId, () => this.snapshot(deckId), signal),
+      getAttemptDetail: () => Promise.reject(new Error('the tree tests never cold-read')),
+      sendFollowUp: () => (async function* empty() { /* the tree owns no follow-up */ })(),
+      releaseAttemptHandle: () => Promise.reject(new Error('the tree tests never release')),
+      updateAttemptNote: () => Promise.reject(new Error('the tree tests never note')),
     }
   }
 

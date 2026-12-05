@@ -71,5 +71,9 @@ export const GD_PRACTICE_CONTRIBUTION: TypertRemoteContribution = {
     descriptor('listAttempts', ['deckId', 'limit']),
     descriptor('deleteDrillAttempt', ['attemptId']),
     stream('followStore', ['deckId']),
+    descriptor('getAttemptDetail', ['attemptId']),
+    stream('sendFollowUp', ['attemptId', 'question']),
+    descriptor('releaseAttemptHandle', ['attemptId']),
+    descriptor('updateAttemptNote', ['attemptId', 'note']),
   ],
 }

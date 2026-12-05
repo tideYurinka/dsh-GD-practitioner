@@ -4,12 +4,14 @@
  * against a fake in tests, and lets the Host wire change without touching the view.
  */
 import type {
+  AttemptDetail,
   AttemptStreamEvent,
   DeckCatalog,
   DrillAttempt,
   DrillAttemptSummary,
   DrillStoreEvent,
   DrillSubmissionInput,
+  FollowUpStreamEvent,
   ScenarioDetail,
   VoicePreference,
 } from '../shared/contract.js'
@@ -44,6 +46,14 @@ export interface GdPracticePort {
   deleteDrillAttempt(attemptId: string): Promise<RemoteResultLike<boolean>>
   /** Follow one deck's tree state across every open view. */
   followStore(deckId: string, signal: AbortSignal): AsyncIterable<DrillStoreEvent>
+  /** Cold-read one stored attempt with its verdict and prior follow-up conversation. */
+  getAttemptDetail(attemptId: string): Promise<RemoteResultLike<AttemptDetail | null>>
+  /** Ask one completed attempt a follow-up; dropping the signal never stops the turn. */
+  sendFollowUp(attemptId: string, question: string, signal: AbortSignal): AsyncIterable<FollowUpStreamEvent>
+  /** Dispose the idle Coach handle of one attempt when its card is left. */
+  releaseAttemptHandle(attemptId: string): Promise<RemoteResultLike<void>>
+  /** Store one personal review note; the Host caps it at 4000 characters. */
+  updateAttemptNote(attemptId: string, note: string): Promise<RemoteResultLike<DrillAttempt>>
 }
 
 /**
@@ -66,6 +76,10 @@ export function resolveGdPracticePort(remote: unknown): GdPracticePort | undefin
     && typeof candidate.listAttempts === 'function'
     && typeof candidate.deleteDrillAttempt === 'function'
     && typeof candidate.followStore === 'function'
+    && typeof candidate.getAttemptDetail === 'function'
+    && typeof candidate.sendFollowUp === 'function'
+    && typeof candidate.releaseAttemptHandle === 'function'
+    && typeof candidate.updateAttemptNote === 'function'
   return complete ? candidate as GdPracticePort : undefined
 }
 

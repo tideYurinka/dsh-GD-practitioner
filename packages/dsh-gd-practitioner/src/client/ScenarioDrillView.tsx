@@ -98,7 +98,7 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     return () => { cancelled = true }
   }, [port])
 
-  const { byScenario: reviews, submit: submitReview, retry: retryReview } = useAttemptReviews(port)
+  const { byScenario: reviews, submit: submitReview, retry: retryReview, reset: resetReview } = useAttemptReviews(port)
 
   const loadCatalog = useCallback(async (reload: boolean, quiet = false): Promise<void> => {
     if (port === undefined) return
@@ -210,6 +210,11 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     ? null
     : attemptReviewKey(activeDeck.id, shownDetail.id)
 
+  /** Re-drill forgets the visible verdict; the Host appends a fresh attempt. */
+  const reDrill = useCallback(() => {
+    if (reviewKey !== null) resetReview(reviewKey)
+  }, [resetReview, reviewKey])
+
   // The drill speaks only while the preflight says voice is usable for this deck's language.
   const { status: voiceStatus, speech: speechPort, audio: audioPort, catalog: speechCatalog, reportCaptureFailure } = voice
   const cardLanguage = activeDeck?.cardLanguage ?? 'auto'
@@ -320,6 +325,8 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
                         }}
                         review={reviewKey === null ? undefined : reviews.get(reviewKey)}
                         onRetry={() => { if (reviewKey !== null) retryAttempt(reviewKey) }}
+                        port={port}
+                        onRedrill={reDrill}
                         onNavigate={navigate}
                       />
                     )}

@@ -10,12 +10,14 @@ import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import type { Context } from '@deepseek-ai/cordis'
 
 import type {
+  AttemptDetail,
   AttemptStreamEvent,
   DeckCatalog,
   DrillAttempt,
   DrillAttemptSummary,
   DrillStoreEvent,
   DrillSubmissionInput,
+  FollowUpStreamEvent,
   ScenarioDetail,
   VoicePreference,
 } from '../shared/contract.js'
@@ -25,6 +27,8 @@ import { AttemptSync } from './attempt-sync.js'
 import type { CoachConfig } from './coach-config.js'
 import { bindDeckFs, type DshFileSystem } from './deck-fs.js'
 import { loadDecks, type DeckLoadResult } from './deck-loader.js'
+import { FollowUpManager } from './follow-up.js'
+import type { SessionQueryLike } from './session-read.js'
 
 /** What the service needs from its plugin row. */
 export interface GdPracticeServiceConfig {
@@ -52,6 +56,7 @@ export class GdPracticeService extends TypertRemoteService {
   private loaded: DeckLoadResult | undefined
   private readonly attempts: AttemptRunner
   private readonly sync: AttemptSync
+  private readonly followUps: FollowUpManager
 
   constructor(ctx: Context, private readonly config: GdPracticeServiceConfig) {
     super(ctx, GD_PRACTICE_SERVICE)
@@ -63,6 +68,14 @@ export class GdPracticeService extends TypertRemoteService {
     })
     this.sync = new AttemptSync(config.store)
     ctx.effect(() => () => { this.sync.dispose() }, 'gd-practitioner: attempt change stream')
+    this.followUps = new FollowUpManager({ ctx, store: config.store, coach: config.coach })
+    ctx.effect(() => async () => { await this.followUps.close() }, 'gd-practitioner: follow-up handles')
+    // Cold playback needs the session reader; the drill itself does not, so the
+    // reader is mounted optionally instead of gating the whole plugin row.
+    ctx.inject(['sessionQuery'], (child) => {
+      this.followUps.attachQuery(child.get('sessionQuery') as SessionQueryLike)
+      return () => { this.followUps.attachQuery(undefined) }
+    })
   }
 
   /** Decks, stages, and scenario rows for the browsing view. */
@@ -169,6 +182,50 @@ export class GdPracticeService extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   async *followStore(deckId: string, signal: AbortSignal): AsyncIterable<DrillStoreEvent> {
     yield* this.sync.follow(deckId, signal)
+  }
+
+  /**
+   * One stored attempt with its evaluation snapshot and prior follow-up
+   * conversation, read cold. No Agent is woken, and any outer host Session may
+   * read it because `parentSessionId` is provenance only.
+   * @param attemptId - attempt identity.
+   * @returns the attempt and its follow-ups, or `null` when it is not stored.
+   */
+  @Remote
+  async getAttemptDetail(attemptId: string): Promise<AttemptDetail | null> {
+    return await this.followUps.detail(attemptId)
+  }
+
+  /**
+   * Ask one completed attempt a follow-up and stream the coach's short answer.
+   * @param attemptId - attempt identity.
+   * @param question - what the learner asked.
+   * @param signal - subscriber lifetime; dropping it leaves the turn running.
+   * @returns the reply's deltas, then the attempt with its bumped follow-up count.
+   */
+  @Remote({ mode: 'stream' })
+  async *sendFollowUp(attemptId: string, question: string, signal: AbortSignal): AsyncIterable<FollowUpStreamEvent> {
+    yield* this.followUps.send(attemptId, question, signal)
+  }
+
+  /**
+   * Dispose the idle Coach handle of one attempt when its card is left.
+   * @param attemptId - attempt identity.
+   */
+  @Remote
+  async releaseAttemptHandle(attemptId: string): Promise<void> {
+    await this.followUps.release(attemptId)
+  }
+
+  /**
+   * Store one personal review note on an attempt; deck YAML is never touched.
+   * @param attemptId - attempt identity.
+   * @param note - note text, at most 4000 characters; blank clears it.
+   * @returns the stored attempt.
+   */
+  @Remote
+  async updateAttemptNote(attemptId: string, note: string): Promise<DrillAttempt> {
+    return await this.followUps.updateNote(attemptId, note)
   }
 
   /** One Scenario Card with the deck it was read from. */

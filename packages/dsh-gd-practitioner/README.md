@@ -38,6 +38,17 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
   Chat tab. A trailing fenced `json` block is stripped while it streams, and a missing or malformed
   block still keeps the markdown review. `failed` freezes the attempt with its transcript and timers
   and retries it with one press; a Host restart recovers stale `submitting` attempts the same way.
+- Opens the follow-up loop once the review settles. The panel cold-reads the stored frozen timings,
+  the learner's answer, the verdict, and the Session's prior follow-up conversation without waking an
+  Agent, and keeps an editable review note (at most 4000 characters) in storage. In `follow_up_ready`,
+  a `Space` tap shorter than 350 ms moves to the next card, while holding `Space` or the primary
+  button records a voice question (60 s cap, automatic language detection, cancelled by `Esc`, page
+  blur, or dragging out of the button). The transcript lands in an unfocused `follow_up_draft` where
+  `Space` sends immediately, `Enter` in the box sends, `Shift+Enter` adds a line, and `Esc` clears
+  back to ready. Replies follow the question's language, stream as short ready-to-speak chunks (at
+  most 80 words), never rewrite the locked Turn 1 score, and bump the attempt's follow-up count.
+  Leaving the card releases the idle Coach handle, and **Re-drill this scenario** starts a fresh
+  `comprehending` cycle that appends a brand-new attempt instead of overwriting history.
 - Reveals Speaking Cards in two progressive levels inside the scrolling pane (Level 1: move type,
   trigger cue, source tags with external citation lookup, A4 badge, Exam Outline; Level 2: Practice
   Script and estimated duration) without ever pausing the clocks or moving the dock.
@@ -95,15 +106,22 @@ pnpm build         # emits lib/host.js and lib/client.js, then verifies both art
 
 The Host half exposes `GdPracticeService` (`gdPractice` Remote namespace) with `listDecks`,
 `reloadDecks`, `getScenarioDetail`, `getVoicePreference`, `submitDrillAttempt`,
-`retryDrillAttempt`, `listAttempts`, `deleteDrillAttempt`, and the
-`@Remote({ mode: 'stream' })` `followAttemptStream` and `followStore`. Decks stay read-only on
-disk; attempts live in `ctx.storageDomain` and are evaluated by one Coach Session per attempt,
-disposed as soon as its turn ends, and deleting an attempt releases that Session without touching
-its log. The browser half mounts the matching Remote contribution
+`retryDrillAttempt`, `listAttempts`, `deleteDrillAttempt`, `getAttemptDetail`,
+`releaseAttemptHandle`, `updateAttemptNote`, and the `@Remote({ mode: 'stream' })` methods
+`followAttemptStream`, `followStore`, and `sendFollowUp`. Decks stay read-only on disk; attempts
+live in `ctx.storageDomain` and are evaluated by one Coach Session per attempt, disposed as soon as
+its turn ends, and deleting an attempt releases that Session without touching its log. A follow-up
+replays that Session lazily through `ctx.agents.resume()` and keeps its idle handle until the view
+leaves the card. The browser half mounts the matching Remote contribution
 (`src/client/gd-practice-contribution.ts`) and registers the view only while `remote.gdPractice` is
 available; the descriptors are declared by hand because this bundle lives outside the Harness
 workspace that generates them, and they carry the same endpoints, wire names, and argument order
 the gateway checks against the Host methods.
+
+`src/host/follow-up.ts` owns cold playback, lazy Session resume, the per-attempt re-entry guard, and
+the note update; `src/host/session-read.ts` reads a stored Session log without making it live. On the
+browser side, `src/client/review/use-follow-up.ts` drives those calls and `FollowUpPanel.tsx` renders
+the verdict, conversation, draft, and note.
 
 `src/client/speech/speech-port.ts` is a narrow view of `ctx.remote.speech` (`follow`, `configure`,
 `prepare`, `transcribe`), and `src/client/voice/` holds everything else voice-shaped: the browser

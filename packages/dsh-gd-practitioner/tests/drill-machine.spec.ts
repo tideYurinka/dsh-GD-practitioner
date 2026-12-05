@@ -251,3 +251,148 @@ describe('Scenario Drill machine', () => {
     expect(capped.phase).toBe('speaking')
   })
 })
+
+/** A submitted attempt whose Turn 1 is still evaluating. */
+function evaluating(): DrillState {
+  const waiting = revealAll(reduceDrill(start(), { type: 'finishComprehending', now: 1_100 }))
+  const speaking = reduceDrill(waiting, { type: 'startSpeaking', waitTimeMs: 800, now: 2_000 })
+  return reduceDrill(speaking, { type: 'finishSpeaking', transcript: 'Answer', now: 3_000 })
+}
+
+/** A drill that has settled its review and accepts follow-ups. */
+function followUpReady(): DrillState {
+  return reduceDrill(evaluating(), { type: 'reviewSettled', now: 4_000 })
+}
+
+describe('Scenario Drill follow-up machine', () => {
+  it('turns a settled review into follow-up-ready and ignores it elsewhere', () => {
+    expect(reduceDrill(evaluating(), { type: 'reviewSettled', now: 4_000 }).phase).toBe('follow_up_ready')
+    expect(reduceDrill(start(), { type: 'reviewSettled', now: 4_000 }).phase).toBe('comprehending')
+    // A failed review stays retryable instead of offering follow-ups.
+    const failed = reduceDrill(evaluating(), { type: 'evaluationFailed', now: 4_000 })
+    expect(reduceDrill(failed, { type: 'reviewSettled', now: 5_000 }).phase).toBe('failed')
+  })
+
+  it('opens and cancels a voice follow-up recording without leaving ready', () => {
+    const recording = reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 })
+    expect(recording.phase).toBe('follow_up_recording')
+
+    const cancelled = reduceDrill(recording, { type: 'cancelFollowUpRecording', now: 5_000 })
+    expect(cancelled.phase).toBe('follow_up_ready')
+    expect(cancelled.followUpDraft).toBe('')
+    // A short press that navigates away cannot start a recording.
+    expect(reduceDrill(followUpReady(), { type: 'cancelFollowUpRecording', now: 4_200 }).phase).toBe('follow_up_ready')
+  })
+
+  it('turns a transcribed recording into an unfocused draft', () => {
+    const recording = reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 })
+    const draft = reduceDrill(recording, { type: 'followUpTranscribed', question: '  What next?  ', now: 5_000 })
+
+    expect(draft.phase).toBe('follow_up_draft')
+    expect(draft.followUpDraft).toBe('What next?')
+    expect(draft.followUpError).toBeNull()
+  })
+
+  it('opens a typable draft when the follow-up recording recognizes nothing', () => {
+    const recording = reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 })
+    const draft = reduceDrill(recording, {
+      type: 'failFollowUpTranscription',
+      message: 'Nothing was recognized.',
+      now: 5_000,
+    })
+
+    expect(draft.phase).toBe('follow_up_draft')
+    expect(draft.followUpDraft).toBe('')
+    expect(draft.followUpError).toBe('Nothing was recognized.')
+  })
+
+  it('sends the draft, streams deltas, and returns to ready with the reply kept', () => {
+    const draft = reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 })
+    const typed = reduceDrill(
+      reduceDrill(draft, { type: 'followUpTranscribed', question: 'What next?', now: 5_000 }),
+      { type: 'setFollowUpDraft', text: 'And then?' },
+    )
+    const streaming = reduceDrill(typed, { type: 'submitFollowUp', now: 6_000 })
+
+    expect(streaming.phase).toBe('follow_up_streaming')
+    expect(streaming.followUpDraft).toBe('')
+    expect(reduceDrill(streaming, { type: 'followUpDelta', text: 'Lead with ' }).followUpReply).toBe('Lead with ')
+    expect(reduceDrill(streaming, { type: 'followUpDelta', text: 'the number.' }).followUpReply).toBe('the number.')
+
+    const settled = reduceDrill(
+      reduceDrill(streaming, { type: 'followUpDelta', text: 'Lead with the number.' }),
+      { type: 'followUpSettled', now: 7_000 },
+    )
+    expect(settled.phase).toBe('follow_up_ready')
+    expect(settled.followUpReply).toBe('Lead with the number.')
+    expect(settled.followUpError).toBeNull()
+  })
+
+  it('keeps an empty draft open with a notice and reports a failed reply', () => {
+    const draft = reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 })
+    const empty = reduceDrill(
+      reduceDrill(draft, { type: 'followUpTranscribed', question: 'Hi', now: 5_000 }),
+      { type: 'setFollowUpDraft', text: '   ' },
+    )
+    const blocked = reduceDrill(empty, { type: 'submitFollowUp', now: 6_000 })
+    expect(blocked.phase).toBe('follow_up_draft')
+    expect(blocked.notice).toBe('empty_response')
+
+    const streaming = reduceDrill(
+      reduceDrill(draft, { type: 'followUpTranscribed', question: 'Why?', now: 5_000 }),
+      { type: 'submitFollowUp', now: 6_000 },
+    )
+    const failed = reduceDrill(streaming, { type: 'followUpFailed', message: 'coach timed out', now: 7_000 })
+    expect(failed.phase).toBe('follow_up_ready')
+    expect(failed.followUpError).toBe('coach timed out')
+  })
+
+  it('clears the draft back to ready with Esc', () => {
+    const draft = reduceDrill(
+      reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 }),
+      { type: 'followUpTranscribed', question: 'Keep me?', now: 5_000 },
+    )
+    const cleared = reduceDrill(draft, { type: 'clearFollowUpDraft', now: 6_000 })
+
+    expect(cleared.phase).toBe('follow_up_ready')
+    expect(cleared.followUpDraft).toBe('')
+  })
+
+  it('opens an empty draft for a typed follow-up without recording', () => {
+    const draft = reduceDrill(followUpReady(), { type: 'openFollowUpDraft', now: 4_200 })
+
+    expect(draft.phase).toBe('follow_up_draft')
+    expect(draft.followUpDraft).toBe('')
+    expect(draft.followUpReply).toBe('')
+  })
+
+  it('keeps arrow navigation open during every follow-up phase', () => {
+    const phases = ['follow_up_ready', 'follow_up_recording', 'follow_up_draft', 'follow_up_streaming'] as const
+    expect(phases.filter(isArrowBlocked)).toEqual([])
+  })
+
+  it('re-drills the same scenario from a fresh comprehension with no timers or follow-up left', () => {
+    const finished = reduceDrill(
+      reduceDrill(
+        reduceDrill(followUpReady(), { type: 'startFollowUpRecording', now: 4_200 }),
+        { type: 'followUpTranscribed', question: 'One more?', now: 5_000 },
+      ),
+      { type: 'submitFollowUp', now: 6_000 },
+    )
+    const fresh = reduceDrill(finished, { type: 'redrill', now: 9_000 })
+
+    expect(fresh.phase).toBe('comprehending')
+    expect(fresh.scenarioId).toBe(finished.scenarioId)
+    expect(fresh.latestTurnText).toBe(finished.latestTurnText)
+    expect(fresh.phaseEnteredAt).toBe(9_000)
+    expect(fresh.comprehensionTimeMs).toBe(0)
+    expect(fresh.revealedWordCount).toBe(0)
+    expect(fresh.waitTimeMs).toBe(0)
+    expect(fresh.speakingTimeMs).toBe(0)
+    expect(fresh.interruptedEarly).toBe(false)
+    expect(fresh.submission).toBeNull()
+    expect(fresh.followUpDraft).toBe('')
+    expect(fresh.followUpReply).toBe('')
+    expect(fresh.followUpError).toBeNull()
+  })
+})

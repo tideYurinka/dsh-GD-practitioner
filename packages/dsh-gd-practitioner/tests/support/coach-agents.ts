@@ -19,6 +19,8 @@ import type {
 /** One composed Coach Session as the harness recorded it. */
 export interface ScriptedCoachSession {
   options: CoachCreateOptions
+  /** True when the runner woke this Session instead of creating it. */
+  resumed: boolean
   /** Prompt messages the runner sent into this Session. */
   followups: CoachUserMessage[]
   /** System sections the runner registered. */
@@ -38,6 +40,7 @@ export interface ScriptedCoach {
   agents: CoachAgents
   sessions: ScriptedCoachSession[]
   create: Mock<CoachAgents['create']>
+  resume: Mock<CoachAgents['resume']>
   /** The Session created for one attempt, or the most recent one. */
   session(sessionId?: string): ScriptedCoachSession
   /** Stream one text delta on a Coach Session. */
@@ -64,10 +67,16 @@ export function scriptedCoach(options: {
     (ctx as unknown as { emit(event: string, ...values: unknown[]): void }).emit(name, ...args)
   }
 
-  const create = vi.fn<CoachAgents['create']>(async (createOptions) => {
+  /** Record one composed Session and hand back the handle the runner would own. */
+  const begin = (
+    sessionId: string,
+    options: CoachCreateOptions | { resumeSessionId: string },
+    resumed: boolean,
+  ): { handle: CoachAgentHandle; setupContext: CoachSetupContext } => {
     const released: Array<() => void> = []
     const section: ScriptedCoachSession = {
-      options: createOptions,
+      options: { ...options, sessionId } as CoachCreateOptions,
+      resumed,
       followups: [],
       sections: [],
       restrictions: [],
@@ -77,8 +86,8 @@ export function scriptedCoach(options: {
     }
     sessions.push(section)
     const agentCtx = new Context()
-    contexts.set(createOptions.sessionId, agentCtx)
-    const setup: CoachSetupContext = {
+    contexts.set(sessionId, agentCtx)
+    const setupContext: CoachSetupContext = {
       systemPrompt: {
         section: (registered) => {
           section.sections.push(registered)
@@ -109,7 +118,7 @@ export function scriptedCoach(options: {
     }
     const handle: CoachAgentHandle = {
       agent: {
-        id: createOptions.sessionId,
+        id: sessionId,
         ctx: agentCtx as unknown as CoachAgentHandle['agent']['ctx'],
         followup: (message) => { section.followups.push(message) },
       },
@@ -119,7 +128,17 @@ export function scriptedCoach(options: {
         await agentCtx.fiber.dispose()
       },
     }
-    await createOptions.setup(setup, handle.agent)
+    return { handle, setupContext }
+  }
+
+  const create = vi.fn<CoachAgents['create']>(async (createOptions) => {
+    const { handle, setupContext } = begin(createOptions.sessionId, createOptions, false)
+    await createOptions.setup?.(setupContext, handle.agent)
+    return handle
+  })
+  const resume = vi.fn<CoachAgents['resume']>(async (resumeOptions) => {
+    const { handle, setupContext } = begin(resumeOptions.resumeSessionId, resumeOptions, true)
+    await resumeOptions.setup?.(setupContext, handle.agent)
     return handle
   })
 
@@ -134,8 +153,10 @@ export function scriptedCoach(options: {
 
   const coach: ScriptedCoach = {
     create,
+    resume,
     agents: {
       create,
+      resume,
       get: sessionId => {
         const live = options.liveSessions?.[sessionId]
         return live === undefined ? undefined : { options: live }
