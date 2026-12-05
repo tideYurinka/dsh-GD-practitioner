@@ -1,0 +1,11 @@
+{
+  "name": "dsh-gd-practitioner-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm --filter @local/dsh-gd-practitioner run build",
+    "test": "pnpm --filter @local/dsh-gd-practitioner run test",
+    "typecheck": "pnpm --filter @local/dsh-gd-practitioner run typecheck",
+    "check": "pnpm run typecheck && pnpm run test && pnpm run build"
+  }
+}

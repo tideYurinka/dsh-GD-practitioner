@@ -1,0 +1,70 @@
+/* Deletion confirmation: backdrop, elevated panel, and its two actions. Every
+   color, radius, elevation, and font comes from host design tokens. */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--dsw-alias-bg-mask-1);
+}
+
+.dialog {
+  width: min(360px, 100%);
+  padding: 18px 20px 16px;
+  border: 0;
+  border-radius: var(--dsw-radius-panel);
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-s-14);
+  font-family: var(--dsw-font-family);
+}
+
+.dialogTitle {
+  margin: 0 0 8px;
+  font: var(--dsw-font-s-strong-14);
+}
+
+.dialogBody {
+  margin: 0 0 16px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dialogButton,
+.dialogDanger {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--dsw-radius-sm);
+  font: var(--dsw-font-xs-strong-13);
+  cursor: pointer;
+}
+
+.dialogButton {
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+}
+
+.dialogButton:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dialogDanger {
+  border: 0;
+  color: var(--dsw-alias-label-primary-foreground);
+  background: var(--dsw-alias-state-error-primary);
+}
+
+.dialogDanger:hover {
+  opacity: 0.9;
+}

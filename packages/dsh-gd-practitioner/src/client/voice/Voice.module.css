@@ -1,0 +1,91 @@
+/* Voice strip and live waveform. Host design tokens only, so light/dark
+   switching follows DSH without a local toggle. */
+
+.strip {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+}
+
+.dot[data-mode='voice'] {
+  background: var(--dsw-alias-state-success-primary);
+}
+
+.message {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.providerSelect {
+  max-width: 220px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  font: var(--dsw-font-xxs-12);
+  cursor: pointer;
+}
+
+.action,
+.link {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-sm);
+  font: var(--dsw-font-xxs-12);
+  cursor: pointer;
+}
+
+.action {
+  border: 1px solid var(--dsw-alias-state-business-primary);
+  color: var(--dsw-alias-state-business-primary);
+  background: transparent;
+}
+
+.action:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.link {
+  border: 0;
+  color: var(--dsw-alias-label-tertiary);
+  background: transparent;
+  text-decoration: underline dotted;
+}
+
+.link:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* Live microphone level inside the timer bar. */
+.waveform {
+  width: 120px;
+  height: 26px;
+  flex: none;
+  color: var(--dsw-alias-state-business-primary);
+}

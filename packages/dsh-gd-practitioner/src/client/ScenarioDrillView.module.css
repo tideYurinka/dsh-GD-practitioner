@@ -1,0 +1,135 @@
+/* Scenario Drill workspace. Every color, radius, elevation, and font comes from
+   host design tokens, so light/dark switching follows DSH without a local toggle. */
+
+.workspace {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-s-14);
+  font-family: var(--dsw-font-family);
+  /* A skin may make `bg-base` transparent so the wallpaper shows through the
+     chat column. This view is dense text, so it starts from the most opaque
+     layered token and stacks one more token layer on top; both stay theme
+     aware and neither hardcodes a color. */
+  background-color: var(--dsw-alias-bg-overlay);
+  background-image: linear-gradient(var(--dsw-alias-bg-layer-1), var(--dsw-alias-bg-layer-1));
+  /* The host seats the composer as an absolute overlay in this mode; the live
+     seat height keeps the bottom dock clickable instead of under it. */
+  padding-bottom: var(--dsh-composer-height, 0px);
+}
+
+.topBar {
+  display: flex;
+  flex-wrap: wrap;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+
+.modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.modeActive,
+.modeDisabled {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  font: var(--dsw-font-xs-strong-13);
+  cursor: pointer;
+  background: transparent;
+}
+
+.modeActive {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-elevation-soft);
+}
+
+.modeDisabled {
+  color: var(--dsw-alias-label-tertiary);
+  cursor: default;
+}
+
+.deckControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.deckSelect {
+  max-width: 240px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  font: var(--dsw-font-xs-13);
+  cursor: pointer;
+}
+
+.deckSelect:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.reload {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  font: var(--dsw-font-xs-13);
+  cursor: pointer;
+}
+
+.reload:hover:not(:disabled) {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.reload:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.warningChip {
+  padding: 2px 8px;
+  border-radius: var(--dsw-radius-xs);
+  color: var(--dsw-alias-state-error-primary);
+  border: 1px solid var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.body {
+  display: grid;
+  grid-template-columns: 288px minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}

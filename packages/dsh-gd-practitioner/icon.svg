@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Scenario Drill">
+  <rect width="128" height="128" rx="28" fill="#1F5FE0"/>
+  <path d="M32 40h64a8 8 0 0 1 8 8v32a8 8 0 0 1-8 8H68l-18 14v-14h-18a8 8 0 0 1-8-8V48a8 8 0 0 1 8-8Z" fill="#FFFFFF" opacity="0.16"/>
+  <path d="M44 62h6v14h-6zM54 54h6v28h-6zM64 46h6v42h-6zM74 56h6v24h-6zM84 64h6v10h-6z" fill="#FFFFFF"/>
+  <circle cx="97" cy="35" r="9" fill="#7FD1AE"/>
+</svg>
