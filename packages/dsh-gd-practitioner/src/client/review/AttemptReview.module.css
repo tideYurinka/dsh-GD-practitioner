@@ -1,0 +1,61 @@
+/**
+ * Coach review panel: a quiet card inside the drill's scrolling pane, styled
+ * only from host design tokens so it follows the host theme.
+ */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsw-font-xxs-12);
+  margin-top: var(--dsw-font-s-14);
+  padding: var(--dsw-font-s-14);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base);
+  box-shadow: var(--dsw-elevation-soft);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--dsw-font-family);
+  font-size: var(--dsw-font-xs-strong-13);
+  color: var(--dsw-alias-label-primary);
+}
+
+.status {
+  margin: 0;
+  font-family: var(--dsw-font-family);
+  font-size: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.markdown {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: var(--dsw-font-family);
+  font-size: var(--dsw-font-xs-13);
+  line-height: 1.6;
+  color: var(--dsw-alias-label-primary);
+}
+
+.failure {
+  margin: 0;
+  font-family: var(--ds-font-family-code);
+  font-size: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.retry {
+  align-self: flex-start;
+  padding: var(--dsw-radius-xs) var(--dsw-font-xxs-12);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  font-family: var(--dsw-font-family);
+  font-size: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+
+.retry:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}

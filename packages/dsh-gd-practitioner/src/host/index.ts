@@ -1,23 +1,14 @@
 /**
  * Host half of the `@local/dsh-gd-practitioner` bundle: one plugin row carrying
- * the Scenario Drill configuration, and the read-only deck service the view
- * calls.
+ * the Scenario Drill configuration, its durable attempt table, and the service
+ * the view calls.
  */
 import z from '@deepseek-ai/schemastery'
 import type { Context } from '@deepseek-ai/cordis'
 
+import { AttemptStore, type DomainFacilityLike } from './attempt-store.js'
+import type { CoachCommentLanguage, CoachModelConfig } from './coach-config.js'
 import { GdPracticeService } from './service.js'
-
-/** Explicit model route for the Coach Agent; omitted, it inherits the host session route. */
-export interface CoachModelConfig {
-  provider: string
-  model: string
-  reasoningEffort?: string
-  maxTokens?: number
-}
-
-/** Language of Coach Agent commentary. */
-export type CoachCommentLanguage = 'zh-en' | 'en'
 
 /** Selectable Speaking Card reveal pace in words per minute. */
 export type DefaultWpm = 120 | 150 | 180
@@ -56,19 +47,29 @@ export const Config = z.object({
     .description('Default Speaking Card reveal pace in words per minute.'),
 })
 
-/** Deck loading needs the workspace filesystem; without it this plugin stays inactive. */
-export const inject = ['fs']
+/** Loading decks and driving a Coach Session need these Host services. */
+export const inject = ['fs', 'storageDomain', 'agents']
 
 /**
- * Register the Scenario Drill service for one plugin row.
- * @param ctx - plugin context carrying `ctx.fs`.
+ * Open the attempt table, recover attempts stranded by a restart, and register
+ * the Scenario Drill service for one plugin row.
+ * @param ctx - plugin context carrying `ctx.fs`, `ctx.storageDomain`, and `ctx.agents`.
  * @param config - validated row configuration.
  */
-export function apply(ctx: Context, config: Config): void {
-  ctx.plugin(GdPracticeService, {
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  const store = await AttemptStore.open(ctx.get('storageDomain') as DomainFacilityLike)
+  // The caller owns the domain handle, so a plugin reload can open it again.
+  ctx.effect(() => async () => { await store.close() }, 'gd-practitioner: attempts domain')
+  await store.recoverInterrupted()
+  await ctx.plugin(GdPracticeService, {
     decksRoot: config.decksRoot,
     speechProviderId: config.speechProviderId,
+    store,
+    coach: {
+      ...config.coachModel === undefined ? {} : { model: config.coachModel },
+      commentLanguage: config.coachCommentLanguage,
+    },
   })
 }
 
-export { GdPracticeService }
+export { AttemptStore, GdPracticeService }

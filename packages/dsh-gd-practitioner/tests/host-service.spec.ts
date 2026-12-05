@@ -1,34 +1,15 @@
-import { readFile, readdir } from 'node:fs/promises'
-import { isAbsolute, resolve } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
 import { Context } from '@deepseek-ai/cordis'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { AttemptStore } from '../src/host/attempt-store.js'
 import { apply, Config } from '../src/host/index.js'
-import type { DshFileSystem } from '../src/host/deck-fs.js'
 import { GdPracticeService } from '../src/host/service.js'
+import { memoryFacility } from './support/attempt-storage.js'
 import { createFixtureWorkspace, type FixtureWorkspace } from './support/fixture-decks.js'
-
-/** `ctx.fs` stand-in reading the test's real temporary workspace. */
-function testFileSystem(base: string): DshFileSystem {
-  return {
-    async resolve(path: string): Promise<string> {
-      return isAbsolute(path) ? path : resolve(base, path)
-    },
-    processPath(target: string): string {
-      return target
-    },
-    async listDir(target: string) {
-      const entries = await readdir(target, { withFileTypes: true })
-      return entries.map(entry => ({
-        name: entry.name,
-        type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other',
-      }))
-    },
-    readText: (target: string) => readFile(target, 'utf8'),
-  }
-}
+import { testFileSystem } from './support/workspace-fs.js'
 
 let workspace: FixtureWorkspace
 let ctx: Context
@@ -38,7 +19,11 @@ let service: GdPracticeService
 async function mount(): Promise<void> {
   ctx = new Context()
   ctx.provide('fs', testFileSystem(workspace.base))
-  await ctx.plugin(GdPracticeService, { decksRoot: 'local-prep' })
+  await ctx.plugin(GdPracticeService, {
+    decksRoot: 'local-prep',
+    store: await AttemptStore.open(memoryFacility()),
+    coach: { commentLanguage: 'en' },
+  })
   service = ctx.get('gdPractice') as GdPracticeService
 }
 
@@ -60,6 +45,9 @@ describe('Scenario Drill host service', () => {
       'reloadDecks',
       'getScenarioDetail',
       'getVoicePreference',
+      'submitDrillAttempt',
+      'retryDrillAttempt',
+      'followAttemptStream',
     ])
   })
 
@@ -68,7 +56,12 @@ describe('Scenario Drill host service', () => {
 
     ctx = new Context()
     ctx.provide('fs', testFileSystem(workspace.base))
-    await ctx.plugin(GdPracticeService, { decksRoot: 'local-prep', speechProviderId: 'cloud-whisper' })
+    await ctx.plugin(GdPracticeService, {
+      decksRoot: 'local-prep',
+      speechProviderId: 'cloud-whisper',
+      store: await AttemptStore.open(memoryFacility()),
+      coach: { commentLanguage: 'en' },
+    })
     const configured = ctx.get('gdPractice') as GdPracticeService
 
     expect(await configured.getVoicePreference()).toEqual({ providerId: 'cloud-whisper' })
@@ -118,7 +111,11 @@ describe('Scenario Drill host service', () => {
   it('reports an empty catalog when the configured decks root is absent', async () => {
     ctx = new Context()
     ctx.provide('fs', testFileSystem(workspace.base))
-    await ctx.plugin(GdPracticeService, { decksRoot: 'local-prep-missing' })
+    await ctx.plugin(GdPracticeService, {
+      decksRoot: 'local-prep-missing',
+      store: await AttemptStore.open(memoryFacility()),
+      coach: { commentLanguage: 'en' },
+    })
     const absent = ctx.get('gdPractice') as GdPracticeService
 
     const catalog = await absent.listDecks()
@@ -142,14 +139,27 @@ describe('Scenario Drill plugin row', () => {
     expect(() => Config({ defaultWpm: 140 as never })).toThrow()
   })
 
-  it('registers the deck service with the configured root', () => {
+  it('opens the attempt table, recovers stranded attempts, and registers the service', async () => {
     const calls: Array<{ plugin: unknown; config: unknown }> = []
-    apply({ plugin: (plugin: unknown, config: unknown) => calls.push({ plugin, config }) } as never, {
-      ...(Config({ decksRoot: 'exam-decks' }) as Config),
+    const facility = memoryFacility()
+    const effects: Array<() => void> = []
+    await apply({
+      get: (name: string) => name === 'storageDomain' ? facility : undefined,
+      plugin: (plugin: unknown, config: unknown) => calls.push({ plugin, config }),
+      effect: (effect: () => () => void) => effects.push(effect()),
+    } as never, {
+      ...(Config({ decksRoot: 'exam-decks', coachCommentLanguage: 'en' }) as Config),
     })
 
+    expect(facility.opens).toBe(1)
     expect(calls).toHaveLength(1)
     expect(calls[0]?.plugin).toBe(GdPracticeService)
-    expect(calls[0]?.config).toEqual({ decksRoot: 'exam-decks' })
+    expect(calls[0]?.config).toMatchObject({
+      decksRoot: 'exam-decks',
+      coach: { commentLanguage: 'en' },
+    })
+    // The plugin row owns the domain handle, so unloading releases it.
+    expect(effects).toHaveLength(1)
+    effects[0]?.()
   })
 })

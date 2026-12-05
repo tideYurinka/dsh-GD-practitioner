@@ -3,7 +3,14 @@
  * service exposes. Keeping it behind this port lets the component be rendered
  * against a fake in tests, and lets the Host wire change without touching the view.
  */
-import type { DeckCatalog, ScenarioDetail, VoicePreference } from '../shared/contract.js'
+import type {
+  AttemptStreamEvent,
+  DeckCatalog,
+  DrillAttempt,
+  DrillSubmissionInput,
+  ScenarioDetail,
+  VoicePreference,
+} from '../shared/contract.js'
 
 /** Failure a Remote call settles with. */
 export interface RemoteFailureLike {
@@ -15,12 +22,20 @@ export type RemoteResultLike<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: RemoteFailureLike }
 
-/** Read-only deck operations the browsing view consumes. */
+/** Operations the Scenario Drill view consumes. */
 export interface GdPracticePort {
   listDecks(): Promise<RemoteResultLike<DeckCatalog>>
   reloadDecks(): Promise<RemoteResultLike<DeckCatalog>>
   getScenarioDetail(deckId: string, scenarioId: string): Promise<RemoteResultLike<ScenarioDetail | null>>
   getVoicePreference(): Promise<RemoteResultLike<VoicePreference>>
+  submitDrillAttempt(
+    deckId: string,
+    submission: DrillSubmissionInput,
+    parentSessionId: string,
+  ): Promise<RemoteResultLike<DrillAttempt>>
+  retryDrillAttempt(attemptId: string): Promise<RemoteResultLike<DrillAttempt>>
+  /** Follow one attempt's review; dropping the signal never stops the Host's evaluation. */
+  followAttemptStream(attemptId: string, signal: AbortSignal): AsyncIterable<AttemptStreamEvent>
 }
 
 /**
@@ -36,6 +51,10 @@ export function resolveGdPracticePort(remote: unknown): GdPracticePort | undefin
   const complete = typeof candidate.listDecks === 'function'
     && typeof candidate.reloadDecks === 'function'
     && typeof candidate.getScenarioDetail === 'function'
+    && typeof candidate.getVoicePreference === 'function'
+    && typeof candidate.submitDrillAttempt === 'function'
+    && typeof candidate.retryDrillAttempt === 'function'
+    && typeof candidate.followAttemptStream === 'function'
   return complete ? candidate as GdPracticePort : undefined
 }
 

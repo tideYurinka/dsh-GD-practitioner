@@ -132,6 +132,8 @@ export type DrillAction =
   /** Record again from the editing screen. */
   | { type: 'resumeWaiting'; waitTimeMs: number; now: number }
   | { type: 'submitEditing'; transcript: string; now: number }
+  | { type: 'evaluationFailed'; now: number }
+  | { type: 'evaluationResumed'; now: number }
 
 /** Words of one turn, as the paced reveal counts them. */
 function splitWords(text: string): string[] {
@@ -298,6 +300,16 @@ export function reduceDrill(state: DrillState, action: DrillAction): DrillState 
       if (state.phase !== 'speaking') return state
       const capped = Math.min(action.speakingTimeMs, DRILL_CONSTANTS.MAX_SPEAKING_MS)
       return capped === state.speakingTimeMs ? state : { ...state, speakingTimeMs: capped }
+    }
+
+    case 'evaluationFailed': {
+      if (state.phase !== 'evaluating') return state
+      return { ...state, phase: 'failed', phaseEnteredAt: action.now }
+    }
+
+    case 'evaluationResumed': {
+      if (state.phase !== 'failed') return state
+      return { ...state, phase: 'evaluating', phaseEnteredAt: action.now }
     }
 
     case 'finishSpeaking': {

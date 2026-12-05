@@ -30,6 +30,8 @@ import type { VoiceAudioPort, VoiceDegradeReason } from '../voice/capture.js'
 import type { DrillTranslate } from '../remote-port.js'
 import { usePushToTalk, type PushToTalkEvent } from '../voice/usePushToTalk.js'
 import { Waveform } from '../voice/Waveform.js'
+import { AttemptReviewPanel } from '../review/AttemptReviewPanel.js'
+import type { AttemptReview } from '../review/use-attempt-reviews.js'
 import styles from './DrillWorkspace.module.css'
 import { SpeakingCardDrawer } from './SpeakingCardDrawer.js'
 import {
@@ -77,8 +79,12 @@ export interface DrillWorkspaceProps {
   onWpmChange: (wpm: DrillWpm) => void
   /** Voice capture; absent when the drill runs in pure keyboard mode. */
   voice?: DrillVoiceConfig
-  /** Hands one finished turn to the caller; persistence lands in a later slice. */
+  /** Hands one finished turn to the caller, which persists it and follows its review. */
   onSubmit?: (submission: DrillSubmission) => void
+  /** The live review of this scenario's attempt, once one has been submitted. */
+  review?: AttemptReview | undefined
+  /** Re-evaluates a failed attempt with the transcript and timers it saved. */
+  onRetry?: (() => void) | undefined
   onNavigate: (direction: -1 | 1) => void
 }
 
@@ -117,24 +123,26 @@ interface PrimaryFace {
 }
 
 /**
- * Primary button face per phase in pure keyboard mode; a missing face means the
- * turn was submitted and the drill has nothing left to start.
+ * A phase's face, plus the voice-mode override where holding the button means
+ * recording rather than typing.
  */
-const KEYBOARD_FACES: Partial<Record<DrillPhase, PrimaryFace>> = {
-  comprehending: { label: 'dock.finishComprehension', key: 'Space' },
-  revealing: { label: 'dock.jumpIn', key: 'Space' },
-  waiting: { label: 'dock.startSpeaking', key: 'Space' },
-  speaking: { label: 'dock.submit', key: 'Enter' },
+interface PhaseFace extends PrimaryFace {
+  /** The same control in voice mode when it differs from keyboard mode. */
+  voice?: PrimaryFace
 }
 
-/** The same button becomes the Push-to-Talk pad in voice mode. */
-const VOICE_FACES: Partial<Record<DrillPhase, PrimaryFace>> = {
+/**
+ * One face per phase, shared by both input modes; a phase with no entry has
+ * been submitted and the drill has nothing left to start.
+ */
+const PRIMARY_FACES: Partial<Record<DrillPhase, PhaseFace>> = {
   comprehending: { label: 'dock.finishComprehension', key: 'Space' },
   revealing: { label: 'dock.jumpIn', key: 'Space' },
-  waiting: { label: 'dock.holdToSpeak', key: 'Space' },
-  speaking: { label: 'dock.releaseToFinish' },
+  waiting: { label: 'dock.startSpeaking', key: 'Space', voice: { label: 'dock.holdToSpeak', key: 'Space' } },
+  speaking: { label: 'dock.submit', key: 'Enter', voice: { label: 'dock.releaseToFinish' } },
   transcribing: { label: 'dock.transcribing', disabled: true },
   editing: { label: 'dock.submit', key: 'Space' },
+  failed: { label: 'dock.retry', key: 'Space' },
 }
 
 /** Localized copy for each guard notice. */
@@ -154,6 +162,8 @@ function timerFace(phase: DrillPhase, waitTimeMs: number, speakingTimeMs: number
   if (phase === 'speaking' || phase === 'transcribing' || phase === 'editing') {
     return { ms: speakingTimeMs, band: speakingBand(speakingTimeMs) }
   }
+  // A failed review keeps the timings the attempt was answered with.
+  if (phase === 'failed') return { ms: speakingTimeMs, band: 'muted' }
   return { ms: 0, band: 'muted' }
 }
 
@@ -169,6 +179,8 @@ export function DrillWorkspace({
   onWpmChange,
   voice,
   onSubmit,
+  review,
+  onRetry,
   onNavigate,
 }: DrillWorkspaceProps) {
   const [state, setState] = useState(() => createDrillState({
@@ -370,6 +382,14 @@ export function DrillWorkspace({
     focusDrill()
   }, [focusDrill, state.phase, state.transcript])
 
+  // The review turns the phase: a failed evaluation freezes the attempt, and a
+  // retry that reached the Host re-opens the stream panel.
+  useEffect(() => {
+    if (review === undefined) return
+    if (review.status === 'failed') dispatch({ type: 'evaluationFailed', now: Date.now() })
+    else if (state.phase === 'failed') dispatch({ type: 'evaluationResumed', now: Date.now() })
+  }, [dispatch, review, state.phase])
+
   // One submission per attempt, handed to the injected port.
   useEffect(() => {
     if (state.submission === null || state.submission === submittedRef.current) return
@@ -461,9 +481,13 @@ export function DrillWorkspace({
       case 'editing':
         submitEditing()
         return
+      case 'failed':
+        onRetry?.()
+        focusDrill()
+        return
       default:
     }
-  }, [dispatch, focusDrill, pressToTalk, state.phase, state.phaseEnteredAt, submit, submitEditing, voiceMode])
+  }, [dispatch, focusDrill, onRetry, pressToTalk, state.phase, state.phaseEnteredAt, submit, submitEditing, voiceMode])
 
   const handleKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     if (isComposing(event)) return
@@ -487,6 +511,9 @@ export function DrillWorkspace({
           case 'transcribing':
           case 'evaluating':
             // Voice finishes on keyup; the keyboard submits with Enter.
+            return
+          case 'failed':
+            primary()
             return
           default:
             if (voiceMode) {
@@ -571,16 +598,19 @@ export function DrillWorkspace({
   }, [])
 
   const timer = timerFace(state.phase, state.waitTimeMs, state.speakingTimeMs)
-  const face = (voiceMode ? VOICE_FACES : KEYBOARD_FACES)[state.phase]
+  const reviewing = state.phase === 'evaluating' || state.phase === 'failed'
+  const entry = PRIMARY_FACES[state.phase]
+  const face = entry === undefined ? undefined : voiceMode ? entry.voice ?? entry : entry
   const revealedPrefix = revealedText(state)
   const cardsVisible = state.phase !== 'comprehending'
   const responseVisible = voiceMode
-    ? state.phase === 'editing' || state.phase === 'evaluating'
-    : state.phase === 'speaking' || state.phase === 'evaluating'
+    ? state.phase === 'editing' || reviewing
+    : state.phase === 'speaking' || reviewing
   const responseDisabled = voiceMode ? state.phase !== 'editing' : state.phase !== 'speaking'
   const frozenWaitVisible = state.phase === 'speaking'
     || state.phase === 'transcribing'
     || state.phase === 'editing'
+    || state.phase === 'failed'
 
   return (
     <section
@@ -684,6 +714,8 @@ export function DrillWorkspace({
               ? <p className={styles.muted} data-testid="gd-transcribing">{t('voice.transcribing')}</p>
               : null}
 
+            {reviewing ? <AttemptReviewPanel review={review} t={t} onRetry={onRetry} /> : null}
+
             {responseVisible
               ? (
                 <section className={styles.section}>
@@ -783,7 +815,7 @@ export function DrillWorkspace({
             onPointerUp={handlePrimaryPointerUp}
             onPointerCancel={handlePrimaryPointerUp}
             onClick={() => {
-              if (!voiceMode || state.phase === 'comprehending' || state.phase === 'editing') {
+              if (!voiceMode || state.phase === 'comprehending' || state.phase === 'editing' || state.phase === 'failed') {
                 primary()
                 return
               }

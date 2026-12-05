@@ -37,7 +37,9 @@ interface ClientSlots {
     order: number
     label: () => string
     locale: string
-  }, component: (props: { t: DrillTranslate }) => unknown): () => void
+    /** Values the slot framework hands the view; a session slot passes its Session id. */
+    inject?: (sessionId: string) => { parentSessionId?: string }
+  }, component: (props: { t: DrillTranslate; parentSessionId?: string }) => unknown): () => void
 }
 
 interface ClientRemoteService {
@@ -107,9 +109,17 @@ export async function apply(ctx: ClientContext): Promise<void> {
   ctx.inject(['remote.gdPractice'], child => {
     const port = resolveGdPracticePort(child.remote)
 
-    function ScenarioDrillEntry(props: { t: DrillTranslate }) {
+    function ScenarioDrillEntry(props: { t: DrillTranslate; parentSessionId?: string }) {
       const speech = useSpeechPort()
-      return <ScenarioDrillView t={props.t} port={port} speech={speech} audio={browserAudioPort} />
+      return (
+        <ScenarioDrillView
+          t={props.t}
+          port={port}
+          speech={speech}
+          audio={browserAudioPort}
+          parentSessionId={props.parentSessionId}
+        />
+      )
     }
 
     child.slots.inject('conversation.view', () => child.slots.register({
@@ -118,6 +128,8 @@ export async function apply(ctx: ClientContext): Promise<void> {
       order: VIEW_ORDER,
       label: () => t('view.label'),
       locale: LOCALE_NAMESPACE,
+      // The session-scoped slot resolves this Session id for attempt provenance.
+      inject: (sessionId: string): { parentSessionId?: string } => ({ parentSessionId: sessionId }),
     }, ScenarioDrillEntry))
   })
 }

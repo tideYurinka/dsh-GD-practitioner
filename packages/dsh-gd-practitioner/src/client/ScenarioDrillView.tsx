@@ -10,6 +10,7 @@ import type { DeckCatalog, DeckSummary, ScenarioDetail } from '../shared/contrac
 import type { DrillSubmission, DrillWpm } from './drill/machine.js'
 import { DRILL_CONSTANTS, toDrillWpm } from './drill/machine.js'
 import { DrillWorkspace, type DrillVoiceConfig } from './drill/DrillWorkspace.js'
+import { attemptReviewKey, useAttemptReviews } from './review/use-attempt-reviews.js'
 import styles from './ScenarioDrillView.module.css'
 import type { DrillTranslate, GdPracticePort } from './remote-port.js'
 import type { SpeechCatalogLike, SpeechPort } from './speech/speech-port.js'
@@ -40,14 +41,14 @@ function allowedRecordingSeconds(catalog: SpeechCatalogLike | null): number {
 /** Props of the view; the slot registration and tests supply them. */
 export interface ScenarioDrillViewProps {
   t: DrillTranslate
-  /** Deck operations; absent when the Host namespace is not mounted in this window. */
+  /** Host operations; absent when the namespace is not mounted in this window. */
   port: GdPracticePort | undefined
   /** DSH's speech Remote; absent when the official voice bundle is not enabled. */
   speech?: SpeechPort
   /** Browser microphone boundary; tests inject a stub. */
   audio?: VoiceAudioPort
-  /** Receives one finished keyboard turn; the Host persistence port is wired later. */
-  onSubmit?: (submission: DrillSubmission) => void
+  /** Outer host Session the attempt is submitted from, recorded as provenance. */
+  parentSessionId?: string | undefined
 }
 
 interface DetailState {
@@ -67,9 +68,9 @@ function readStoredWpm(): DrillWpm {
 
 /**
  * Render the Scenario Drill workspace.
- * @param props - translate seat, the deck operations port, the voice ports, and the submission port.
+ * @param props - translate seat, the Host port, the voice ports, and the submitting Session id.
  */
-export function ScenarioDrillView({ t, port, speech, audio, onSubmit }: ScenarioDrillViewProps) {
+export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: ScenarioDrillViewProps) {
   const [catalog, setCatalog] = useState<DeckCatalog | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -90,6 +91,8 @@ export function ScenarioDrillView({ t, port, speech, audio, onSubmit }: Scenario
     })
     return () => { cancelled = true }
   }, [port])
+
+  const { byScenario: reviews, submit: submitReview, retry: retryReview } = useAttemptReviews(port)
 
   const loadCatalog = useCallback(async (reload: boolean): Promise<void> => {
     if (port === undefined) return
@@ -160,6 +163,14 @@ export function ScenarioDrillView({ t, port, speech, audio, onSubmit }: Scenario
     }
   }, [])
 
+  const submitAttempt = useCallback((deckId: string, submission: DrillSubmission) => {
+    submitReview(deckId, submission, parentSessionId ?? '')
+  }, [parentSessionId, submitReview])
+
+  const retryAttempt = useCallback((reviewKey: string) => {
+    retryReview(reviewKey)
+  }, [retryReview])
+
   const navigate = useCallback((direction: -1 | 1) => {
     setScenarioId(current => {
       if (current === null) return current
@@ -172,6 +183,10 @@ export function ScenarioDrillView({ t, port, speech, audio, onSubmit }: Scenario
   const stageOf = (stageId: string): string | undefined =>
     activeDeck?.stages.find(stage => stage.id === stageId)?.label
   const pendingDetail = pane.scenarioId !== activeScenarioId
+  const shownDetail = pane.error === null && !pendingDetail ? pane.detail : null
+  const reviewKey = activeDeck === null || shownDetail === null
+    ? null
+    : attemptReviewKey(activeDeck.id, shownDetail.id)
 
   // The drill speaks only while the preflight says voice is usable for this deck's language.
   const { status: voiceStatus, speech: speechPort, audio: audioPort, catalog: speechCatalog, reportCaptureFailure } = voice
@@ -288,18 +303,22 @@ export function ScenarioDrillView({ t, port, speech, audio, onSubmit }: Scenario
               ? <p className={styles.muted}>{t('state.detailFailed', { message: pane.error })}</p>
               : pendingDetail
                 ? <p className={styles.muted}>{t('state.loadingScenario')}</p>
-                : pane.detail === null
+                : shownDetail === null
                   ? <p className={styles.muted}>{t('detail.empty')}</p>
                   : (
                     <DrillWorkspace
-                      key={pane.detail.id}
-                      detail={pane.detail}
-                      stageLabel={stageOf(pane.detail.stage)}
+                      key={shownDetail.id}
+                      detail={shownDetail}
+                      stageLabel={stageOf(shownDetail.stage)}
                       wpm={wpm}
                       t={t}
                       voice={drillVoice}
                       onWpmChange={changeWpm}
-                      onSubmit={onSubmit}
+                      onSubmit={(submission) => {
+                        if (activeDeck !== null) submitAttempt(activeDeck.id, submission)
+                      }}
+                      review={reviewKey === null ? undefined : reviews.get(reviewKey)}
+                      onRetry={() => { if (reviewKey !== null) retryAttempt(reviewKey) }}
                       onNavigate={navigate}
                     />
                   )}

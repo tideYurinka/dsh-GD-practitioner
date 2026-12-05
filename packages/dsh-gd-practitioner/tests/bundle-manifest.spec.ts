@@ -80,7 +80,8 @@ describe('bundle manifest', () => {
 describe('view styling', () => {
   const VIEW_CSS = 'src/client/ScenarioDrillView.module.css'
   const DRILL_CSS = 'src/client/drill/DrillWorkspace.module.css'
-  const STYLESHEETS = [VIEW_CSS, DRILL_CSS]
+  const REVIEW_CSS = 'src/client/review/AttemptReview.module.css'
+  const STYLESHEETS = [VIEW_CSS, DRILL_CSS, REVIEW_CSS]
 
   it('derives every style from host design tokens and carries no literal color', async () => {
     for (const relative of STYLESHEETS) {

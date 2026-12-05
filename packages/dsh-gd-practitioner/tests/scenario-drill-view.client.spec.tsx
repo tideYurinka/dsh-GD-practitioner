@@ -3,10 +3,15 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ScenarioDrillView } from '../src/client/ScenarioDrillView.js'
-import type { DrillSubmission } from '../src/client/drill/machine.js'
 import type { DrillTranslate, GdPracticePort, RemoteResultLike } from '../src/client/remote-port.js'
 import { loadDecks } from '../src/host/deck-loader.js'
-import type { DeckCatalog, ScenarioDetail } from '../src/shared/contract.js'
+import type {
+  AttemptStreamEvent,
+  DeckCatalog,
+  DrillAttempt,
+  DrillSubmissionInput,
+  ScenarioDetail,
+} from '../src/shared/contract.js'
 import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 import { createFixtureWorkspace, createNodeDeckFs, type FixtureWorkspace } from './support/fixture-decks.js'
@@ -22,14 +27,94 @@ function translator(locale: 'en' | 'zh'): DrillTranslate {
 
 const ok = <T,>(value: T): Promise<RemoteResultLike<T>> => Promise.resolve({ ok: true, value })
 
+/** One attempt record the fake Host hands back. */
+function attemptRecord(overrides: Partial<DrillAttempt> = {}): DrillAttempt {
+  return {
+    id: 'attempt-1',
+    deckId: 'sample-deck',
+    scenarioId: 'sc-01-opening-summary',
+    parentSessionId: 'outer-session',
+    scenarioSnapshot: {
+      title: 'Opening summary on bus fleet turnaround bottlenecks',
+      stage: 'Stage 1: Critical Text Evaluation',
+      latestTurnSpeaker: 'Chen',
+      latestTurnText: 'Let us start with turnaround time.',
+      latestTurnRevealedText: '',
+      interruptedEarly: false,
+    },
+    status: 'submitting',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    lastActiveAt: '2026-01-01T00:00:00.000Z',
+    comprehensionTimeMs: 4_000,
+    waitTimeMs: 1_800,
+    speakingTimeMs: 42_000,
+    inputMode: 'text',
+    editedTranscript: 'A hybrid rollout by substation headroom.',
+    sessionId: 'coach-session',
+    followUpCount: 0,
+    ...overrides,
+  }
+}
+
+/** A review stream a test drives item by item. */
+class ReviewFeed {
+  private readonly queue: AttemptStreamEvent[] = []
+  private waiting: (() => void) | undefined
+  private ended = false
+  /** Aborts observed from the view, proving whether it kept its subscription. */
+  aborted = 0
+  /** Streams the view currently holds open. */
+  subscribers = 0
+
+  push(event: AttemptStreamEvent): void {
+    this.queue.push(event)
+    this.wake()
+  }
+
+  async *iterate(signal: AbortSignal): AsyncIterable<AttemptStreamEvent> {
+    this.subscribers += 1
+    signal.addEventListener('abort', () => { this.aborted += 1 })
+    try {
+      while (!signal.aborted) {
+        const next = this.queue.shift()
+        if (next !== undefined) {
+          yield next
+          continue
+        }
+        if (this.ended) return
+        await new Promise<void>((resolve) => {
+          this.waiting = resolve
+          signal.addEventListener('abort', () => { resolve() }, { once: true })
+        })
+      }
+    } finally {
+      this.subscribers -= 1
+    }
+  }
+
+  private wake(): void {
+    this.waiting?.()
+    this.waiting = undefined
+  }
+}
+
 /** Port backed by the real loader output of the repository fixture. */
 interface FixturePort extends GdPracticePort {
   reloads: number
+  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string }>
+  retries: string[]
 }
 
-function fixturePort(catalog: DeckCatalog, details: Map<string, ScenarioDetail>): FixturePort {
+function fixturePort(
+  catalog: DeckCatalog,
+  details: Map<string, ScenarioDetail>,
+  options: { feed?: ReviewFeed; attempt?: DrillAttempt } = {},
+): FixturePort {
+  const feed = options.feed ?? new ReviewFeed()
   const port: FixturePort = {
     reloads: 0,
+    submissions: [],
+    retries: [],
     listDecks: () => ok(catalog),
     reloadDecks: () => {
       port.reloads += 1
@@ -37,6 +122,15 @@ function fixturePort(catalog: DeckCatalog, details: Map<string, ScenarioDetail>)
     },
     getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
     getVoicePreference: () => ok({ providerId: null }),
+    submitDrillAttempt: (deckId, submission, parentSessionId) => {
+      port.submissions.push({ deckId, submission, parentSessionId })
+      return ok(options.attempt ?? attemptRecord({ scenarioId: submission.scenarioId }))
+    },
+    retryDrillAttempt: (attemptId) => {
+      port.retries.push(attemptId)
+      return ok(attemptRecord({ id: attemptId, status: 'submitting' }))
+    },
+    followAttemptStream: (attemptId, signal) => feed.iterate(signal),
   }
   return port
 }
@@ -67,16 +161,28 @@ async function flush(): Promise<void> {
 
 /** Render the browsing view and wait for the first scenario to be loaded. */
 async function renderBrowsing(options: {
-  onSubmit?: (submission: DrillSubmission) => void
+  port?: FixturePort
   locale?: 'en' | 'zh'
-} = {}): Promise<void> {
+  parentSessionId?: string
+} = {}): Promise<FixturePort> {
+  const port = options.port ?? fixturePort(catalog, details)
   render(
     <ScenarioDrillView
       t={translator(options.locale ?? 'en')}
-      port={fixturePort(catalog, details)}
-      onSubmit={options.onSubmit}
+      port={port}
+      parentSessionId={options.parentSessionId}
     />,
   )
+  await flush()
+  return port
+}
+
+/** Finish comprehension, skip the reveal, answer, and submit. */
+async function submitTurn(transcript = 'A hybrid rollout by substation headroom.'): Promise<void> {
+  skipToWaiting()
+  fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
+  fireEvent.change(screen.getByTestId('gd-response'), { target: { value: transcript } })
+  fireEvent.keyDown(screen.getByTestId('gd-response'), { key: 'Enter' })
   await flush()
 }
 
@@ -226,6 +332,9 @@ describe('Scenario Drill view', () => {
       reloadDecks: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       getScenarioDetail: () => Promise.resolve({ ok: true, value: null }),
       getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+      submitDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
+      retryDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
+      followAttemptStream: () => (async function* empty() { /* no review while the carrier is down */ })(),
     }
     render(<ScenarioDrillView t={translator('en')} port={failing} />)
 
@@ -337,25 +446,26 @@ describe('Scenario Drill keyboard loop', () => {
     expect(timerBand()).toBe('red')
   })
 
-  it('auto-stops at 120 seconds and hands the turn to the submission port', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
-    await renderBrowsing({ onSubmit })
+  it('auto-stops at 120 seconds and hands the turn to the Host', async () => {
+    const port = await renderBrowsing()
     skipToWaiting()
     fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
     fireEvent.change(screen.getByTestId('gd-response'), { target: { value: 'A hybrid rollout by substation headroom.' } })
 
     advanceCoarse(119_900)
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(port.submissions).toHaveLength(0)
 
     advanceCoarse(100)
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    await flush()
+    expect(port.submissions).toHaveLength(1)
+    expect(port.submissions[0]?.submission).toMatchObject({
       scenarioId: 'sc-01-opening-summary',
       editedTranscript: 'A hybrid rollout by substation headroom.',
       speakingTimeMs: 120_000,
       interruptedEarly: false,
       inputMode: 'text',
     })
+    expect(port.submissions[0]?.deckId).toBe('sample-deck')
     expect(phase()).toBe('evaluating')
     const primary = screen.getByTestId('gd-primary') as HTMLButtonElement
     expect(primary.disabled).toBe(true)
@@ -363,8 +473,7 @@ describe('Scenario Drill keyboard loop', () => {
   })
 
   it('focuses the response box, submits on Enter, and leaves Shift+Enter and Esc to the box', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
-    await renderBrowsing({ onSubmit })
+    const port = await renderBrowsing()
     skipToWaiting()
     fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
 
@@ -375,7 +484,8 @@ describe('Scenario Drill keyboard loop', () => {
 
     // Shift+Enter keeps the browser's own newline insert, so the shortcut must not consume it.
     expect(fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })).toBe(true)
-    expect(onSubmit).not.toHaveBeenCalled()
+    await flush()
+    expect(port.submissions).toHaveLength(0)
 
     // A foreground dialog owns Enter too, even inside the response box.
     const dialog = document.createElement('div')
@@ -383,7 +493,8 @@ describe('Scenario Drill keyboard loop', () => {
     dialog.setAttribute('aria-modal', 'true')
     document.body.append(dialog)
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(true)
-    expect(onSubmit).not.toHaveBeenCalled()
+    await flush()
+    expect(port.submissions).toHaveLength(0)
     dialog.remove()
 
     fireEvent.keyDown(box, { key: 'Escape' })
@@ -391,8 +502,9 @@ describe('Scenario Drill keyboard loop', () => {
 
     box.focus()
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    await flush()
+    expect(port.submissions).toHaveLength(1)
+    expect(port.submissions[0]?.submission).toMatchObject({
       scenarioId: 'sc-01-opening-summary',
       editedTranscript: 'A hybrid rollout by substation headroom.',
     })
@@ -400,21 +512,20 @@ describe('Scenario Drill keyboard loop', () => {
   })
 
   it('keeps an empty answer in speaking with a notice instead of submitting', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
-    await renderBrowsing({ onSubmit })
+    const port = await renderBrowsing()
     skipToWaiting()
     fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
     advanceCoarse(1_200)
 
     fireEvent.keyDown(screen.getByTestId('gd-response'), { key: 'Enter' })
-    expect(onSubmit).not.toHaveBeenCalled()
+    await flush()
+    expect(port.submissions).toHaveLength(0)
     expect(phase()).toBe('speaking')
     expect(screen.getByTestId('gd-notice').textContent).toBe('Type a response first')
   })
 
   it('submits an early interruption with the frozen prefix and zero wait', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
-    await renderBrowsing({ onSubmit })
+    const port = await renderBrowsing()
     const drill = screen.getByTestId('gd-drill')
 
     fireEvent.keyDown(drill, { key: ' ' })
@@ -424,8 +535,9 @@ describe('Scenario Drill keyboard loop', () => {
 
     fireEvent.change(screen.getByTestId('gd-response'), { target: { value: 'Let me build on that.' } })
     fireEvent.keyDown(screen.getByTestId('gd-response'), { key: 'Enter' })
+    await flush()
 
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    expect(port.submissions[0]?.submission).toMatchObject({
       editedTranscript: 'Let me build on that.',
       waitTimeMs: 0,
       interruptedEarly: true,
@@ -608,5 +720,133 @@ describe('Scenario Drill keyboard loop', () => {
     expect(screen.getByTestId('gd-latest-turn').textContent).toBe('Let')
     advance(1)
     expect(screen.getByTestId('gd-latest-turn').textContent).toBe('Let us')
+  })
+})
+
+describe('Coach review', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('streams the coach review into the panel and settles on the stored verdict', async () => {
+    const feed = new ReviewFeed()
+    const port = await renderBrowsing({
+      port: fixturePort(catalog, details, { feed }),
+      parentSessionId: 'outer-session',
+    })
+    await submitTurn()
+
+    expect(port.submissions).toHaveLength(1)
+    expect(port.submissions[0]?.parentSessionId).toBe('outer-session')
+    expect(port.submissions[0]?.deckId).toBe('sample-deck')
+    expect(screen.getByTestId('gd-review').textContent).toContain('Coach is reviewing…')
+
+    feed.push({ kind: 'review', markdown: '## Overall\nSolid stance.', status: 'submitting' })
+    await flush()
+    expect(screen.getByTestId('gd-review-text').textContent).toBe('## Overall\nSolid stance.')
+    expect(phase()).toBe('evaluating')
+
+    feed.push({
+      kind: 'settled',
+      attempt: attemptRecord({
+        status: 'completed',
+        evaluation: { overallSummary: 'Solid.', dimensions: [], rawMarkdown: '## Overall\nSolid stance.' },
+      }),
+    })
+    await flush()
+    expect(screen.getByTestId('gd-review').getAttribute('data-status')).toBe('completed')
+    expect(screen.getByTestId('gd-review-text').textContent).toBe('## Overall\nSolid stance.')
+  })
+
+  it('freezes a failed review with its timings and retries it from the same dock button', async () => {
+    const feed = new ReviewFeed()
+    const port = await renderBrowsing({ port: fixturePort(catalog, details, { feed }) })
+    skipToWaiting()
+    fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
+    advanceCoarse(12_000)
+    fireEvent.change(screen.getByTestId('gd-response'), { target: { value: 'A hybrid rollout.' } })
+    fireEvent.keyDown(screen.getByTestId('gd-response'), { key: 'Enter' })
+    await flush()
+
+    feed.push({
+      kind: 'settled',
+      attempt: attemptRecord({ status: 'failed', failureReason: 'provider unavailable' }),
+    })
+    await flush()
+
+    expect(phase()).toBe('failed')
+    expect(screen.getByTestId('gd-review-failed').textContent).toContain('provider unavailable')
+    expect(screen.getByTestId('gd-review-failed').textContent).toContain('Your transcript and timings are saved.')
+    // The timings the attempt was answered with stay frozen on screen.
+    expect(timerText()).toBe('12.0s')
+    expect(timerBand()).toBe('muted')
+    const primary = screen.getByTestId('gd-primary') as HTMLButtonElement
+    expect(primary.textContent).toContain('Retry review')
+
+    fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
+    await flush()
+    expect(port.retries).toEqual(['attempt-1'])
+    expect(phase()).toBe('evaluating')
+
+    feed.push({ kind: 'review', markdown: '## Overall\nRecovered.', status: 'submitting' })
+    await flush()
+    expect(screen.getByTestId('gd-review-text').textContent).toBe('## Overall\nRecovered.')
+  })
+
+  it('retries a submission the Host never stored by sending the kept answer again', async () => {
+    const feed = new ReviewFeed()
+    const port = fixturePort(catalog, details, { feed })
+    let accepted = 0
+    port.submitDrillAttempt = (deckId, submission, parentSessionId) => {
+      port.submissions.push({ deckId, submission, parentSessionId })
+      accepted += 1
+      return accepted === 1
+        ? Promise.resolve({ ok: false, error: { message: 'carrier stopped' } })
+        : Promise.resolve({ ok: true, value: attemptRecord({ id: 'attempt-2' }) })
+    }
+    await renderBrowsing({ port })
+    await submitTurn()
+
+    expect(phase()).toBe('failed')
+    expect(screen.getByTestId('gd-review-failed').textContent).toContain('carrier stopped')
+
+    fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: ' ' })
+    await flush()
+    // Nothing was stored, so retry resends the answered turn instead of a no-op.
+    expect(port.submissions).toHaveLength(2)
+    expect(port.submissions[1]?.submission).toMatchObject({
+      editedTranscript: 'A hybrid rollout by substation headroom.',
+    })
+    expect(phase()).toBe('evaluating')
+  })
+
+  it('keeps evaluating when the reader moves to another card mid-stream', async () => {
+    const feed = new ReviewFeed()
+    await renderBrowsing({ port: fixturePort(catalog, details, { feed }) })
+    await submitTurn()
+    feed.push({ kind: 'review', markdown: '## Overall\nStill writing', status: 'submitting' })
+    await flush()
+    expect(feed.subscribers).toBe(1)
+
+    fireEvent.keyDown(screen.getByTestId('gd-drill'), { key: 'ArrowRight' })
+    await flush()
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe(
+      'Challenging an overstated fast-charging efficiency claim',
+    )
+    // Leaving the card drops the panel, never the Host's evaluation.
+    expect(feed.aborted).toBe(0)
+    expect(feed.subscribers).toBe(1)
+
+    feed.push({
+      kind: 'settled',
+      attempt: attemptRecord({ status: 'completed', evaluation: { overallSummary: 'Full', dimensions: [], rawMarkdown: '## Overall\nDone.' } }),
+    })
+    await flush()
+    expect(feed.aborted).toBe(0)
   })
 })

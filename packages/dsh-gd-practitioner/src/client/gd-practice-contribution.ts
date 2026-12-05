@@ -33,10 +33,10 @@ function jsonCodec(typeSymbol: string): TypertCodec {
 }
 
 function parameter(name: string): InvocationParameterDescriptor {
-  return { name, wire: name, source: 'json', codec: jsonCodec('string') }
+  return { name, wire: name, source: 'json', codec: jsonCodec('json') }
 }
 
-function direct(method: string, parameters: readonly string[]): InvocationDescriptor {
+function descriptor(method: string, parameters: readonly string[]): InvocationDescriptor {
   return {
     id: `${PACKAGE_NAME}#${NAMESPACE}/${method}`,
     service: NAMESPACE,
@@ -48,13 +48,25 @@ function direct(method: string, parameters: readonly string[]): InvocationDescri
   }
 }
 
+/** A streaming endpoint: the Host yields items until the caller cancels. */
+function stream(method: string, parameters: readonly string[]): InvocationDescriptor {
+  return {
+    ...descriptor(method, parameters),
+    mode: 'stream',
+    cancellation: { parameter: 'signal' },
+  }
+}
+
 /** Endpoints the Scenario Drill view calls, in Host declaration order. */
 export const GD_PRACTICE_CONTRIBUTION: TypertRemoteContribution = {
   package: PACKAGE_NAME,
   descriptors: [
-    direct('listDecks', []),
-    direct('reloadDecks', []),
-    direct('getScenarioDetail', ['deckId', 'scenarioId']),
-    direct('getVoicePreference', []),
+    descriptor('listDecks', []),
+    descriptor('reloadDecks', []),
+    descriptor('getScenarioDetail', ['deckId', 'scenarioId']),
+    descriptor('getVoicePreference', []),
+    descriptor('submitDrillAttempt', ['deckId', 'submission', 'parentSessionId']),
+    descriptor('retryDrillAttempt', ['attemptId']),
+    stream('followAttemptStream', ['attemptId']),
   ],
 }

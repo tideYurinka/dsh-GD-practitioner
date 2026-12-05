@@ -23,6 +23,12 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
   >4 s red); `speaking` focuses the response box, times the answer and auto-stops at 120 s.
   `Enter` submits, `Shift+Enter` inserts a newline, `Esc` blurs, and `ArrowLeft`/`ArrowRight`
   navigate the tree except while an attempt is in flight.
+- Persists every submitted turn as a Drill Attempt in the `gd-practitioner` storage domain (one
+  `attempts` table) with an immutable `scenarioSnapshot` and its timings, then streams the Coach
+  Agent's review into the pane from a dedicated `origin: 'subagent'` Session — never into the outer
+  Chat tab. A trailing fenced `json` block is stripped while it streams, and a missing or malformed
+  block still keeps the markdown review. `failed` freezes the attempt with its transcript and timers
+  and retries it with one press; a Host restart recovers stale `submitting` attempts the same way.
 - Reveals Speaking Cards in two progressive levels inside the scrolling pane (Level 1: move type,
   trigger cue, source tags with external citation lookup, A4 badge, Exam Outline; Level 2: Practice
   Script and estimated duration) without ever pausing the clocks or moving the dock.
@@ -79,11 +85,14 @@ pnpm build         # emits lib/host.js and lib/client.js, then verifies both art
 `pnpm build` must run before installing the bundle, because `lib/` is a build artifact.
 
 The Host half exposes `GdPracticeService` (`gdPractice` Remote namespace) with `listDecks`,
-`reloadDecks`, `getScenarioDetail`, and `getVoicePreference`. The browser half mounts the matching
-Remote contribution (`src/client/gd-practice-contribution.ts`) and registers the view only while
-`remote.gdPractice` is available; the descriptors are declared by hand because this bundle lives
-outside the Harness workspace that generates them, and they carry the same endpoints, wire names, and
-argument order the gateway checks against the Host methods.
+`reloadDecks`, `getScenarioDetail`, `getVoicePreference`, `submitDrillAttempt`,
+`retryDrillAttempt`, and the `@Remote({ mode: 'stream' })` `followAttemptStream`. Decks stay
+read-only on disk; attempts live in `ctx.storageDomain` and are evaluated by one Coach Session per
+attempt, disposed as soon as its turn ends. The browser half mounts the matching Remote contribution
+(`src/client/gd-practice-contribution.ts`) and registers the view only while `remote.gdPractice` is
+available; the descriptors are declared by hand because this bundle lives outside the Harness
+workspace that generates them, and they carry the same endpoints, wire names, and argument order
+the gateway checks against the Host methods.
 
 `src/client/speech/speech-port.ts` is a narrow view of `ctx.remote.speech` (`follow`, `configure`,
 `prepare`, `transcribe`), and `src/client/voice/` holds everything else voice-shaped: the browser

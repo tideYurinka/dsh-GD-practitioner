@@ -214,6 +214,29 @@ describe('Scenario Drill machine', () => {
     expect(revealDelayMs(reduceDrill(revealing, { type: 'advanceReveal', now: 1_100 }))).toBe(333)
   })
 
+  it('turns a failed evaluation into a retryable phase and back', () => {
+    const evaluating = reduceDrill(
+      reduceDrill(reduceDrill(start(), { type: 'finishComprehending', now: 1_100 }), {
+        type: 'skipReveal',
+        now: 1_400,
+      }),
+      { type: 'startSpeaking', waitTimeMs: 750, now: 2_000 },
+    )
+    const submitted = reduceDrill(evaluating, { type: 'finishSpeaking', transcript: 'Answer', now: 3_000 })
+    expect(submitted.phase).toBe('evaluating')
+
+    const failed = reduceDrill(submitted, { type: 'evaluationFailed', now: 4_000 })
+    expect(failed.phase).toBe('failed')
+    // The answered turn and its timings survive the failure.
+    expect(failed.speakingTimeMs).toBe(submitted.speakingTimeMs)
+    expect(failed.submission).toBe(submitted.submission)
+
+    expect(reduceDrill(failed, { type: 'evaluationResumed', now: 5_000 }).phase).toBe('evaluating')
+    // A failure cannot reopen an abandoned drill, and a retry cannot skip a failure.
+    expect(reduceDrill(submitted, { type: 'evaluationResumed', now: 4_000 }).phase).toBe('evaluating')
+    expect(reduceDrill(start(), { type: 'evaluationFailed', now: 4_000 }).phase).toBe('comprehending')
+  })
+
   it('auto-stops the formal turn at 120 seconds', () => {
     const speaking = reduceDrill(
       reduceDrill(reduceDrill(start(), { type: 'finishComprehending', now: 1_100 }), {

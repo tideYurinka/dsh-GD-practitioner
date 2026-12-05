@@ -3,12 +3,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ScenarioDrillView } from '../src/client/ScenarioDrillView.js'
-import type { DrillSubmission } from '../src/client/drill/machine.js'
 import type { DrillTranslate, GdPracticePort, RemoteResultLike } from '../src/client/remote-port.js'
 import type { SpeechCatalogLike, SpeechPort } from '../src/client/speech/speech-port.js'
 import type { VoiceAudioPort } from '../src/client/voice/capture.js'
 import { loadDecks } from '../src/host/deck-loader.js'
-import type { DeckCatalog, ScenarioDetail } from '../src/shared/contract.js'
+import type { DeckCatalog, DrillAttempt, DrillSubmissionInput, ScenarioDetail } from '../src/shared/contract.js'
 import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 import { createFixtureWorkspace, createNodeDeckFs, type FixtureWorkspace } from './support/fixture-decks.js'
@@ -25,17 +24,59 @@ function translator(locale: 'en' | 'zh'): DrillTranslate {
 
 const ok = <T,>(value: T): Promise<RemoteResultLike<T>> => Promise.resolve({ ok: true, value })
 
+/** The attempt record the fake Host hands back once a turn has been stored. */
+function storedAttempt(deckId: string, submission: DrillSubmissionInput, parentSessionId: string): DrillAttempt {
+  return {
+    id: 'voice-attempt',
+    deckId,
+    scenarioId: submission.scenarioId,
+    parentSessionId,
+    scenarioSnapshot: {
+      title: '',
+      stage: '',
+      latestTurnSpeaker: '',
+      latestTurnText: '',
+      latestTurnRevealedText: submission.latestTurnRevealedText,
+      interruptedEarly: submission.interruptedEarly,
+    },
+    status: 'submitting',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    lastActiveAt: '2026-01-01T00:00:00.000Z',
+    comprehensionTimeMs: submission.comprehensionTimeMs,
+    waitTimeMs: submission.waitTimeMs,
+    speakingTimeMs: submission.speakingTimeMs,
+    inputMode: submission.inputMode,
+    rawTranscript: submission.rawTranscript,
+    editedTranscript: submission.editedTranscript,
+    sessionId: 'coach-session',
+    followUpCount: 0,
+  }
+}
+
+/** Port that records every turn the view persists, so the voice payload stays inspectable. */
+interface VoiceFixturePort extends GdPracticePort {
+  submissions: Array<{ deckId: string; submission: DrillSubmissionInput; parentSessionId: string }>
+}
+
 function fixturePort(
   catalog: DeckCatalog,
   details: Map<string, ScenarioDetail>,
   configured: string | null,
-): GdPracticePort {
-  return {
+): VoiceFixturePort {
+  const port: VoiceFixturePort = {
+    submissions: [],
     listDecks: () => ok(catalog),
     reloadDecks: () => ok(catalog),
     getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
     getVoicePreference: () => ok({ providerId: configured }),
+    submitDrillAttempt: (deckId, submission, parentSessionId) => {
+      port.submissions.push({ deckId, submission, parentSessionId })
+      return ok(storedAttempt(deckId, submission, parentSessionId))
+    },
+    retryDrillAttempt: () => new Promise<RemoteResultLike<DrillAttempt>>(() => {}),
+    followAttemptStream: () => (async function* empty() { /* no review in the voice tests */ })(),
   }
+  return port
 }
 
 let workspace: FixtureWorkspace
@@ -65,14 +106,13 @@ async function flush(): Promise<void> {
 interface RenderVoiceOptions {
   speech?: SpeechPort
   audio?: VoiceAudioPort
-  onSubmit?: (submission: DrillSubmission) => void
   locale?: 'en' | 'zh'
   /** Plugin row's `speechProviderId`, relayed by the Host. */
   configuredProviderId?: string
 }
 
 /** Render the full view with the injected voice ports. */
-async function renderVoice(options: RenderVoiceOptions = {}): Promise<void> {
+async function renderVoice(options: RenderVoiceOptions = {}): Promise<VoiceFixturePort> {
   const port = fixturePort(catalog, details, options.configuredProviderId ?? null)
   render(
     <ScenarioDrillView
@@ -80,10 +120,10 @@ async function renderVoice(options: RenderVoiceOptions = {}): Promise<void> {
       port={port}
       speech={options.speech}
       audio={options.audio}
-      onSubmit={options.onSubmit}
     />,
   )
   await flush()
+  return port
 }
 
 /** Report the voice status strip's machine-readable kind and mode. */
@@ -224,9 +264,10 @@ function timerText(): string {
 }
 
 /** Boot one voice drill at `waiting` with a held Space release ready. */
-async function reachWaiting(options: RenderVoiceOptions = {}): Promise<void> {
-  await renderVoice(options)
+async function reachWaiting(options: RenderVoiceOptions = {}): Promise<VoiceFixturePort> {
+  const port = await renderVoice(options)
   skipToWaiting()
+  return port
 }
 
 describe('Scenario Drill push-to-talk', () => {
@@ -280,9 +321,8 @@ describe('Scenario Drill push-to-talk', () => {
   })
 
   it('submits the reviewed transcript with one Space press and keeps the frozen timers', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
     const speech = createFakeSpeech()
-    await reachWaiting({ speech: speech.port, audio: createFakeAudio().port, onSubmit })
+    const port = await reachWaiting({ speech: speech.port, audio: createFakeAudio().port })
     const drill = screen.getByTestId('gd-drill')
     advance(1_000)
 
@@ -296,8 +336,8 @@ describe('Scenario Drill push-to-talk', () => {
 
     fireEvent.keyDown(drill, { key: ' ' })
 
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    expect(port.submissions).toHaveLength(1)
+    expect(port.submissions[0]?.submission).toMatchObject({
       scenarioId: 'sc-01-opening-summary',
       editedTranscript: 'A hybrid rollout by substation headroom.',
       rawTranscript: 'A hybrid rollout by substation headroom.',
@@ -353,9 +393,8 @@ describe('Scenario Drill push-to-talk', () => {
   })
 
   it('edits through the transcript box with Enter, Shift+Enter, and Esc', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
     const speech = createFakeSpeech()
-    await reachWaiting({ speech: speech.port, audio: createFakeAudio().port, onSubmit })
+    const port = await reachWaiting({ speech: speech.port, audio: createFakeAudio().port })
     const drill = screen.getByTestId('gd-drill')
 
     fireEvent.keyDown(drill, { key: ' ' })
@@ -370,16 +409,16 @@ describe('Scenario Drill push-to-talk', () => {
     fireEvent.change(box, { target: { value: 'Edited answer.' } })
 
     expect(fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })).toBe(true)
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(port.submissions).toHaveLength(0)
 
     fireEvent.keyDown(box, { key: 'Escape' })
     expect(document.activeElement).toBe(drill)
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(port.submissions).toHaveLength(0)
 
     box.focus()
     expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false)
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    expect(port.submissions).toHaveLength(1)
+    expect(port.submissions[0]?.submission).toMatchObject({
       editedTranscript: 'Edited answer.',
       rawTranscript: 'Original transcript.',
       inputMode: 'voice',
@@ -421,8 +460,7 @@ describe('Scenario Drill push-to-talk', () => {
 
   it('treats an empty transcript as a retryable result, not a submission', async () => {
     const speech = createFakeSpeech()
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
-    await reachWaiting({ speech: speech.port, audio: createFakeAudio().port, onSubmit })
+    const port = await reachWaiting({ speech: speech.port, audio: createFakeAudio().port })
     const drill = screen.getByTestId('gd-drill')
 
     fireEvent.keyDown(drill, { key: ' ' })
@@ -435,7 +473,7 @@ describe('Scenario Drill push-to-talk', () => {
     expect(phase()).toBe('editing')
     expect(screen.getByTestId('gd-transcript-error').textContent).toContain('Nothing was recognized')
     expect(screen.getByRole('button', { name: 'Retry transcription' })).toBeDefined()
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(port.submissions).toHaveLength(0)
   })
 
   it('surfaces a rejected transcription instead of stranding the drill', async () => {
@@ -566,9 +604,8 @@ describe('Scenario Drill voice cleanup and provider routing', () => {
   })
 
   it('auto-stops the take at the speaking limit and transcribes instead of submitting', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
     const speech = createFakeSpeech()
-    await reachWaiting({ speech: speech.port, audio: createFakeAudio().port, onSubmit })
+    const port = await reachWaiting({ speech: speech.port, audio: createFakeAudio().port })
     const drill = screen.getByTestId('gd-drill')
 
     fireEvent.keyDown(drill, { key: ' ' })
@@ -578,7 +615,7 @@ describe('Scenario Drill voice cleanup and provider routing', () => {
     expect(phase()).toBe('transcribing')
     expect(timerText()).toBe('120.0s')
     expect(speech.calls.transcribe).toHaveLength(1)
-    expect(onSubmit).not.toHaveBeenCalled()
+    expect(port.submissions).toHaveLength(0)
   })
 
   it('honors the plugin row speech provider while the catalog default stays untouched', async () => {
@@ -712,9 +749,8 @@ describe('Scenario Drill voice editing escapes and interruptions', () => {
   })
 
   it('discards the retained recording and lets the reader type a fresh answer', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
     const speech = createFakeSpeech()
-    await reachWaiting({ speech: speech.port, audio: createFakeAudio().port, onSubmit })
+    const port = await reachWaiting({ speech: speech.port, audio: createFakeAudio().port })
     const drill = screen.getByTestId('gd-drill')
 
     fireEvent.keyDown(drill, { key: ' ' })
@@ -734,7 +770,7 @@ describe('Scenario Drill voice editing escapes and interruptions', () => {
     box.focus()
     fireEvent.change(box, { target: { value: 'Typed answer.' } })
     fireEvent.keyDown(box, { key: 'Enter' })
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    expect(port.submissions[0]?.submission).toMatchObject({
       editedTranscript: 'Typed answer.',
       rawTranscript: '',
       inputMode: 'voice',
@@ -742,9 +778,8 @@ describe('Scenario Drill voice editing escapes and interruptions', () => {
   })
 
   it('keeps manual typing available after a failed transcription', async () => {
-    const onSubmit = vi.fn<(submission: DrillSubmission) => void>()
     const speech = createFakeSpeech()
-    await reachWaiting({ speech: speech.port, audio: createFakeAudio().port, onSubmit })
+    const port = await reachWaiting({ speech: speech.port, audio: createFakeAudio().port })
     const drill = screen.getByTestId('gd-drill')
 
     fireEvent.keyDown(drill, { key: ' ' })
@@ -759,7 +794,7 @@ describe('Scenario Drill voice editing escapes and interruptions', () => {
     fireEvent.change(box, { target: { value: 'Typed anyway.' } })
     fireEvent.keyDown(box, { key: 'Enter' })
 
-    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({
+    expect(port.submissions[0]?.submission).toMatchObject({
       editedTranscript: 'Typed anyway.',
       speakingTimeMs: 1_000,
       inputMode: 'voice',

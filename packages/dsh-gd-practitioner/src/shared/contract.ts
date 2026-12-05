@@ -122,3 +122,88 @@ export interface ScenarioDetail {
   latestTurn: DiscussionTurn
   speakingCards: SpeakingCardView[]
 }
+
+/** Where one Drill Attempt stands: in flight, evaluated, or awaiting a retry. */
+export type DrillAttemptStatus = 'submitting' | 'completed' | 'failed'
+
+/**
+ * The scenario as it read when the attempt was submitted. Cards may be edited or
+ * deleted later, so the attempt keeps its own copy and never shows someone
+ * else's scenario under this history row.
+ */
+export interface DrillAttemptSnapshot {
+  title: string
+  stage: string
+  latestTurnSpeaker: string
+  latestTurnText: string
+  /** Prefix the reader had actually read when they interrupted the reveal. */
+  latestTurnRevealedText: string
+  interruptedEarly: boolean
+}
+
+/** One rubric dimension the Coach Agent scored. */
+export interface DrillEvaluationDimension {
+  key: string
+  label: string
+  score?: number
+  comment: string
+}
+
+/** The Coach Agent's Turn 1 verdict, structured and raw. */
+export interface DrillEvaluation {
+  overallSummary: string
+  dimensions: DrillEvaluationDimension[]
+  actionableTips?: string[]
+  /** Markdown body with the trailing structured block removed. */
+  rawMarkdown: string
+}
+
+/** One persisted Drill Attempt. */
+export interface DrillAttempt {
+  id: string
+  deckId: string
+  scenarioId: string
+  /** Outer host Session the attempt was submitted from; provenance only. */
+  parentSessionId: string
+  scenarioSnapshot: DrillAttemptSnapshot
+  status: DrillAttemptStatus
+  failureReason?: string
+  createdAt: string
+  lastActiveAt: string
+  comprehensionTimeMs?: number
+  waitTimeMs: number
+  speakingTimeMs: number
+  inputMode: 'voice' | 'text'
+  /** Unedited speech-recognition text, kept when the reader corrected it. */
+  rawTranscript?: string
+  editedTranscript: string
+  /** Dedicated Coach Agent Session, one per attempt. */
+  sessionId: string
+  followUpCount: number
+  evaluation?: DrillEvaluation
+  userNote?: string
+}
+
+/**
+ * The finished turn as the view hands it over. Timing fields travel with it so
+ * the attempt row can show them, but they never reach a Coach Agent prompt.
+ */
+export interface DrillSubmissionInput {
+  scenarioId: string
+  editedTranscript: string
+  comprehensionTimeMs: number
+  waitTimeMs: number
+  speakingTimeMs: number
+  interruptedEarly: boolean
+  latestTurnRevealedText: string
+  inputMode: 'voice' | 'text'
+  rawTranscript?: string
+}
+
+/**
+ * One item of a review stream: the coach's markdown as it stands, then the
+ * persisted attempt once the turn has settled.
+ */
+export type AttemptStreamEvent =
+  | { readonly kind: 'review'; readonly markdown: string; readonly status: DrillAttemptStatus }
+  | { readonly kind: 'settled'; readonly attempt: DrillAttempt }

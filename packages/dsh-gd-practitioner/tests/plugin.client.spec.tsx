@@ -136,11 +136,16 @@ describe('Scenario Drill browser plugin', () => {
       descriptor.method,
       descriptor.parameters.map(parameter => parameter.wire),
       descriptor.invocation.kind,
+      descriptor.mode ?? 'unary',
+      descriptor.cancellation?.parameter ?? null,
     ])).toEqual([
-      ['gdPractice', 'listDecks', [], 'direct'],
-      ['gdPractice', 'reloadDecks', [], 'direct'],
-      ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct'],
-      ['gdPractice', 'getVoicePreference', [], 'direct'],
+      ['gdPractice', 'listDecks', [], 'direct', 'unary', null],
+      ['gdPractice', 'reloadDecks', [], 'direct', 'unary', null],
+      ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct', 'unary', null],
+      ['gdPractice', 'getVoicePreference', [], 'direct', 'unary', null],
+      ['gdPractice', 'submitDrillAttempt', ['deckId', 'submission', 'parentSessionId'], 'direct', 'unary', null],
+      ['gdPractice', 'retryDrillAttempt', ['attemptId'], 'direct', 'unary', null],
+      ['gdPractice', 'followAttemptStream', ['attemptId'], 'direct', 'stream', 'signal'],
     ])
   })
 
@@ -156,6 +161,9 @@ describe('Scenario Drill browser plugin', () => {
           value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
         }),
         getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+        submitDrillAttempt: () => Promise.reject(new Error('this test never submits')),
+        retryDrillAttempt: () => Promise.reject(new Error('this test never retries')),
+        followAttemptStream: () => (async function* empty() { /* no review in this test */ })(),
       }
       const { ctx, registrations, remote } = createClientContext({ port })
       remote.speech = createFakeSpeech().port
@@ -186,6 +194,9 @@ describe('Scenario Drill browser plugin', () => {
       order: VIEW_ORDER,
       locale: LOCALE_NAMESPACE,
     })
+    // The session-scoped slot hands the view its host Session id for provenance.
+    const inject = registrations[0]?.options['inject'] as (sessionId: string) => { parentSessionId?: string }
+    expect(inject('outer-session')).toEqual({ parentSessionId: 'outer-session' })
     expect(VIEW_ID).toBe('gd-scenario-drill')
     expect(VIEW_ORDER).toBeGreaterThan(0)
   })
@@ -212,6 +223,9 @@ describe('Scenario Drill browser plugin', () => {
           value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
         }),
         getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+        submitDrillAttempt: () => Promise.reject(new Error('this test never submits')),
+        retryDrillAttempt: () => Promise.reject(new Error('this test never retries')),
+        followAttemptStream: () => (async function* empty() { /* no review in this test */ })(),
       }
       const { ctx, registrations } = createClientContext({ port })
       await apply(ctx)
