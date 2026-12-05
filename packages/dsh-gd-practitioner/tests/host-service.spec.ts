@@ -59,7 +59,19 @@ describe('Scenario Drill host service', () => {
       'listDecks',
       'reloadDecks',
       'getScenarioDetail',
+      'getVoicePreference',
     ])
+  })
+
+  it('relays the configured speech provider to the Client voice preflight', async () => {
+    expect(await service.getVoicePreference()).toEqual({ providerId: null })
+
+    ctx = new Context()
+    ctx.provide('fs', testFileSystem(workspace.base))
+    await ctx.plugin(GdPracticeService, { decksRoot: 'local-prep', speechProviderId: 'cloud-whisper' })
+    const configured = ctx.get('gdPractice') as GdPracticeService
+
+    expect(await configured.getVoicePreference()).toEqual({ providerId: 'cloud-whisper' })
   })
 
   it('lists the fixture decks with their stages and scenario rows', async () => {

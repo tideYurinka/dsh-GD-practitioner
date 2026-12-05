@@ -3,7 +3,7 @@
  * service exposes. Keeping it behind this port lets the component be rendered
  * against a fake in tests, and lets the Host wire change without touching the view.
  */
-import type { DeckCatalog, ScenarioDetail } from '../shared/contract.js'
+import type { DeckCatalog, ScenarioDetail, VoicePreference } from '../shared/contract.js'
 
 /** Failure a Remote call settles with. */
 export interface RemoteFailureLike {
@@ -20,6 +20,7 @@ export interface GdPracticePort {
   listDecks(): Promise<RemoteResultLike<DeckCatalog>>
   reloadDecks(): Promise<RemoteResultLike<DeckCatalog>>
   getScenarioDetail(deckId: string, scenarioId: string): Promise<RemoteResultLike<ScenarioDetail | null>>
+  getVoicePreference(): Promise<RemoteResultLike<VoicePreference>>
 }
 
 /**

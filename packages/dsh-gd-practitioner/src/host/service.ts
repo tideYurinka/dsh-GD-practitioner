@@ -6,7 +6,7 @@
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import type { Context } from '@deepseek-ai/cordis'
 
-import type { DeckCatalog, ScenarioDetail } from '../shared/contract.js'
+import type { DeckCatalog, ScenarioDetail, VoicePreference } from '../shared/contract.js'
 import { bindDeckFs, type DshFileSystem } from './deck-fs.js'
 import { loadDecks, type DeckLoadResult } from './deck-loader.js'
 
@@ -14,6 +14,8 @@ import { loadDecks, type DeckLoadResult } from './deck-loader.js'
 export interface GdPracticeServiceConfig {
   /** Decks root, relative to the Host working directory or absolute. */
   decksRoot: string
+  /** `Config.speechProviderId`, relayed to the Client's Push-to-Talk preflight. */
+  speechProviderId?: string
 }
 
 /** Cordis service key and Remote namespace of the Scenario Drill service. */
@@ -50,6 +52,16 @@ export class GdPracticeService extends TypertRemoteService {
   async getScenarioDetail(deckId: string, scenarioId: string): Promise<ScenarioDetail | null> {
     const loaded = await this.load(false)
     return loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null
+  }
+
+  /**
+   * Voice preference of this plugin row. The Client preflights speech before it
+   * can time a response, so the configured provider has to be readable without
+   * a Session or a rendered card.
+   */
+  @Remote
+  async getVoicePreference(): Promise<VoicePreference> {
+    return { providerId: this.config.speechProviderId ?? null }
   }
 
   private async load(reload: boolean): Promise<DeckLoadResult> {

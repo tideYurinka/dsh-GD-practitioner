@@ -4,11 +4,15 @@
  * conversation view. It runs inside the module loader's lazy factory, so nothing
  * here executes until DSH enables the plugin.
  */
+import { useSyncExternalStore } from 'react'
+
 import en from '../../locale/en.json'
 import zh from '../../locale/zh.json'
 import { GD_PRACTICE_CONTRIBUTION } from './gd-practice-contribution.js'
 import { ScenarioDrillView } from './ScenarioDrillView.js'
 import { resolveGdPracticePort, type DrillTranslate } from './remote-port.js'
+import { resolveSpeechPort, type SpeechPort } from './speech/speech-port.js'
+import { browserAudioPort } from './voice/capture.js'
 
 /** Locale namespace owned by this plugin. */
 export const LOCALE_NAMESPACE = 'gd'
@@ -43,12 +47,34 @@ interface ClientRemoteService {
   readonly gdPractice?: unknown
 }
 
+/**
+ * The speech Remote belongs to another plugin and may mount after this one, so
+ * the view subscribes instead of freezing whatever was mounted at registration.
+ */
+const speechListeners = new Set<() => void>()
+let speechPort: SpeechPort | undefined
+
+function subscribeSpeech(listener: () => void): () => void {
+  speechListeners.add(listener)
+  return () => { speechListeners.delete(listener) }
+}
+
+function publishSpeech(next: SpeechPort | undefined): void {
+  speechPort = next
+  for (const listener of speechListeners) listener()
+}
+
+/** Read the currently mounted speech Remote, re-rendering when it changes. */
+function useSpeechPort(): SpeechPort | undefined {
+  return useSyncExternalStore(subscribeSpeech, () => speechPort)
+}
+
 /** The slice of the Client context this plugin touches. */
 export interface ClientContext {
   locale: ClientLocale
   slots: ClientSlots
   remote: ClientRemoteService
-  inject(deps: string[], callback: (child: ClientContext) => void): unknown
+  inject(deps: string[], callback: (child: ClientContext) => void | (() => void)): unknown
   effect(effect: () => () => void, label: string): unknown
 }
 
@@ -70,12 +96,20 @@ export async function apply(ctx: ClientContext): Promise<void> {
 
   await ctx.remote.$mount(GD_PRACTICE_CONTRIBUTION)
 
+  // Voice is optional: DSH's official voice bundle mounts this namespace, and the
+  // drill stays registered in pure keyboard mode when it never arrives.
+  ctx.inject(['remote.speech'], child => {
+    publishSpeech(resolveSpeechPort(child.remote))
+    return () => { publishSpeech(undefined) }
+  })
+
   // Declaring the namespace keeps the view registered only while the Host half is mounted.
   ctx.inject(['remote.gdPractice'], child => {
     const port = resolveGdPracticePort(child.remote)
 
     function ScenarioDrillEntry(props: { t: DrillTranslate }) {
-      return <ScenarioDrillView t={props.t} port={port} />
+      const speech = useSpeechPort()
+      return <ScenarioDrillView t={props.t} port={port} speech={speech} audio={browserAudioPort} />
     }
 
     child.slots.inject('conversation.view', () => child.slots.register({

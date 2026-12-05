@@ -55,5 +55,6 @@ export const GD_PRACTICE_CONTRIBUTION: TypertRemoteContribution = {
     direct('listDecks', []),
     direct('reloadDecks', []),
     direct('getScenarioDetail', ['deckId', 'scenarioId']),
+    direct('getVoicePreference', []),
   ],
 }

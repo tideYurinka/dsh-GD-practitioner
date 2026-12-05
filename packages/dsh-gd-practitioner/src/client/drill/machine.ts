@@ -4,10 +4,12 @@
  * DOM, React, or a real clock. Time is an input, never a hidden clock read, and
  * the only side effect (timers, focus, submission) lives in the view.
  *
- * This module declares the full twelve-phase `DrillPhase` contract; the loop
- * implemented here is the keyboard-mode subset `comprehending` → `revealing` →
- * `waiting` → `speaking`. The remaining phases are reachable only once voice,
- * transcript editing, and the Coach Agent stream land.
+ * This module declares the full twelve-phase `DrillPhase` contract. The loop
+ * implemented here covers the pure keyboard turn (`comprehending` → `revealing`
+ * → `waiting` → `speaking` → `evaluating`) and the voice turn's extra legs
+ * (`transcribing` → `editing`), where the recognized transcript is reviewed
+ * before submission. Timers freeze the moment a recording ends, so recognition
+ * latency never counts as speaking time.
  */
 
 /**
@@ -61,7 +63,7 @@ const SENTENCE_PAUSE_FACTOR = 2.4
 const CLAUSE_PAUSE_FACTOR = 1.5
 
 /** A guard hit worth telling the reader about without blocking the loop. */
-export type DrillNotice = 'reveal_debounced' | 'empty_response'
+export type DrillNotice = 'reveal_debounced' | 'empty_response' | 'tap_too_short'
 
 /** Colour band of the top timer, resolved from the active phase's threshold. */
 export type TimerBand = 'muted' | 'neutral' | 'green' | 'amber' | 'red'
@@ -78,7 +80,9 @@ export interface DrillSubmission {
   interruptedEarly: boolean
   /** The prefix that was on screen when the turn ended. */
   latestTurnRevealedText: string
-  inputMode: 'text'
+  inputMode: 'text' | 'voice'
+  /** What speech recognition produced, before the reader's edits. */
+  rawTranscript?: string
 }
 
 /** Everything the drill view and its timer effects read. */
@@ -96,6 +100,10 @@ export interface DrillState {
   readonly interruptedEarly: boolean
   readonly submission: DrillSubmission | null
   readonly notice: DrillNotice | null
+  /** Last recognized transcript, kept as the spoken recording's original record. */
+  readonly transcript: string
+  /** Why the last transcription produced no usable text; a retry clears it. */
+  readonly transcriptError: string | null
 }
 
 /** Commands the view dispatches; every phase-entry carries the clock reading. */
@@ -109,6 +117,21 @@ export type DrillAction =
   | { type: 'startSpeaking'; waitTimeMs: number; now: number }
   | { type: 'tickSpeaking'; speakingTimeMs: number }
   | { type: 'finishSpeaking'; transcript: string; now: number }
+  /** The voice recording ended: freeze the clock while recognition runs. */
+  | { type: 'suspendSpeaking'; speakingTimeMs: number; now: number }
+  /** A press too short to be a response returns to waiting without sending audio. */
+  | { type: 'cancelSpeaking'; waitTimeMs: number; now: number; notice: DrillNotice | null }
+  | { type: 'finishTranscribing'; transcript: string; now: number }
+  | { type: 'failTranscribing'; message: string; now: number }
+  /** Esc during recognition returns to editing with the recording still retryable. */
+  | { type: 'cancelTranscribing'; now: number }
+  /** Retry the retained recording from the editing screen. */
+  | { type: 'beginTranscribing'; now: number }
+  /** Throw the transcript away and type a fresh answer in the same screen. */
+  | { type: 'discardTranscript' }
+  /** Record again from the editing screen. */
+  | { type: 'resumeWaiting'; waitTimeMs: number; now: number }
+  | { type: 'submitEditing'; transcript: string; now: number }
 
 /** Words of one turn, as the paced reveal counts them. */
 function splitWords(text: string): string[] {
@@ -138,6 +161,15 @@ export function revealDelayMs(state: DrillState): number {
   if (/[.?!]$/u.test(previous)) return Math.round(beat * SENTENCE_PAUSE_FACTOR)
   if (/[,;:—]$/u.test(previous)) return Math.round(beat * CLAUSE_PAUSE_FACTOR)
   return Math.round(beat)
+}
+
+/**
+ * Whether a hold began inside the reveal debounce and must not start a recording.
+ * @param state - a drill in `revealing`.
+ * @param now - clock reading of the press.
+ */
+export function pttDebounceBlocked(state: DrillState, now: number): boolean {
+  return state.phase === 'revealing' && now - state.phaseEnteredAt < DRILL_CONSTANTS.DEBOUNCE_REVEAL_MS
 }
 
 /** Arrow navigation is guarded only while an attempt is in flight. */
@@ -185,6 +217,8 @@ export function createDrillState(input: {
     interruptedEarly: false,
     submission: null,
     notice: null,
+    transcript: '',
+    transcriptError: null,
   }
 }
 
@@ -230,7 +264,7 @@ export function reduceDrill(state: DrillState, action: DrillAction): DrillState 
 
     case 'interruptReveal': {
       if (state.phase !== 'revealing') return state
-      if (action.now - state.phaseEnteredAt < DRILL_CONSTANTS.DEBOUNCE_REVEAL_MS) {
+      if (pttDebounceBlocked(state, action.now)) {
         return { ...state, notice: 'reveal_debounced' }
       }
       return {
@@ -270,22 +304,116 @@ export function reduceDrill(state: DrillState, action: DrillAction): DrillState 
       if (state.phase !== 'speaking' || state.submission !== null) return state
       const editedTranscript = action.transcript.trim()
       if (editedTranscript === '') return { ...state, notice: 'empty_response' }
+      return submitted(state, editedTranscript, 'text', action.now)
+    }
+
+    case 'suspendSpeaking': {
+      if (state.phase !== 'speaking' || state.submission !== null) return state
       return {
         ...state,
-        phase: 'evaluating',
+        phase: 'transcribing',
         phaseEnteredAt: action.now,
-        submission: {
-          scenarioId: state.scenarioId,
-          editedTranscript,
-          comprehensionTimeMs: state.comprehensionTimeMs,
-          waitTimeMs: state.waitTimeMs,
-          speakingTimeMs: state.speakingTimeMs,
-          interruptedEarly: state.interruptedEarly,
-          latestTurnRevealedText: revealedText(state),
-          inputMode: 'text',
-        },
+        speakingTimeMs: Math.min(action.speakingTimeMs, DRILL_CONSTANTS.MAX_SPEAKING_MS),
         notice: null,
       }
     }
+
+    case 'cancelSpeaking': {
+      if (state.phase !== 'speaking' || state.submission !== null) return state
+      // A false start is still latency: the reader had not begun responding yet,
+      // so the wait clock keeps counting through it instead of losing the press.
+      const total = action.waitTimeMs + Math.max(0, action.now - state.phaseEnteredAt)
+      return {
+        ...state,
+        phase: 'waiting',
+        phaseEnteredAt: action.now - total,
+        waitTimeMs: total,
+        notice: action.notice,
+      }
+    }
+
+    case 'finishTranscribing': {
+      if (state.phase !== 'transcribing') return state
+      return {
+        ...state,
+        phase: 'editing',
+        phaseEnteredAt: action.now,
+        transcript: action.transcript,
+        transcriptError: null,
+        notice: null,
+      }
+    }
+
+    case 'failTranscribing': {
+      if (state.phase !== 'transcribing') return state
+      return {
+        ...state,
+        phase: 'editing',
+        phaseEnteredAt: action.now,
+        transcript: '',
+        transcriptError: action.message,
+        notice: null,
+      }
+    }
+
+    case 'cancelTranscribing': {
+      if (state.phase !== 'transcribing') return state
+      return { ...state, phase: 'editing', phaseEnteredAt: action.now, transcriptError: null, notice: null }
+    }
+
+    case 'beginTranscribing': {
+      if (state.phase !== 'editing') return state
+      return { ...state, phase: 'transcribing', phaseEnteredAt: action.now, transcriptError: null, notice: null }
+    }
+
+    case 'discardTranscript':
+      if (state.phase !== 'editing') return state
+      return { ...state, transcript: '', transcriptError: null, notice: null }
+
+    case 'resumeWaiting': {
+      if (state.phase !== 'editing') return state
+      return {
+        ...state,
+        phase: 'waiting',
+        phaseEnteredAt: action.now - action.waitTimeMs,
+        waitTimeMs: action.waitTimeMs,
+        transcript: '',
+        transcriptError: null,
+        notice: null,
+      }
+    }
+
+    case 'submitEditing': {
+      if (state.phase !== 'editing' || state.submission !== null) return state
+      const editedTranscript = action.transcript.trim()
+      if (editedTranscript === '') return { ...state, notice: 'empty_response' }
+      return submitted(state, editedTranscript, 'voice', action.now)
+    }
+  }
+}
+
+/** Freeze one finished recording into the record the submission port receives. */
+function submitted(
+  state: DrillState,
+  editedTranscript: string,
+  inputMode: 'text' | 'voice',
+  now: number,
+): DrillState {
+  return {
+    ...state,
+    phase: 'evaluating',
+    phaseEnteredAt: now,
+    submission: {
+      scenarioId: state.scenarioId,
+      editedTranscript,
+      comprehensionTimeMs: state.comprehensionTimeMs,
+      waitTimeMs: state.waitTimeMs,
+      speakingTimeMs: state.speakingTimeMs,
+      interruptedEarly: state.interruptedEarly,
+      latestTurnRevealedText: revealedText(state),
+      inputMode,
+      ...inputMode === 'voice' ? { rawTranscript: state.transcript } : {},
+    },
+    notice: null,
   }
 }

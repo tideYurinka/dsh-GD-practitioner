@@ -528,3 +528,24 @@
   font-family: var(--ds-font-family-code);
   font-size: 10px;
 }
+
+/* Editing-screen controls: retry, re-record, discard. */
+.voiceActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.voiceError {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font: var(--dsw-font-xxs-12);
+}
+
+.retained {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xxs-12);
+}

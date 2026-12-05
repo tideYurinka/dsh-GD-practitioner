@@ -17,6 +17,7 @@ import { loadDecks } from '../src/host/deck-loader.js'
 import en from '../locale/en.json'
 import zh from '../locale/zh.json'
 import { createFixtureWorkspace, createNodeDeckFs } from './support/fixture-decks.js'
+import { createFakeAudio, createFakeSpeech } from './support/voice-ports.js'
 
 const EN: Record<string, string> = en.messages
 const ZH: Record<string, string> = zh.messages
@@ -34,6 +35,7 @@ function createClientContext(init: { port?: GdPracticePort } = {}) {
 
   const remote: {
     gdPractice?: unknown
+    speech?: unknown
     $mount(contribution: unknown): Promise<() => Promise<void>>
   } = {
     async $mount(contribution: unknown): Promise<() => Promise<void>> {
@@ -123,7 +125,7 @@ describe('Scenario Drill browser plugin', () => {
     await apply(ctx)
 
     expect(mounts).toEqual([GD_PRACTICE_CONTRIBUTION])
-    expect(dependencyRequests).toEqual([['remote.gdPractice']])
+    expect(dependencyRequests).toEqual([['remote.speech'], ['remote.gdPractice']])
     expect(order[0]).toBe('mount')
   })
 
@@ -138,7 +140,37 @@ describe('Scenario Drill browser plugin', () => {
       ['gdPractice', 'listDecks', [], 'direct'],
       ['gdPractice', 'reloadDecks', [], 'direct'],
       ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct'],
+      ['gdPractice', 'getVoicePreference', [], 'direct'],
     ])
+  })
+
+  it('hands the registered view the speech Remote once voice is mounted', async () => {
+    const workspace = await createFixtureWorkspace()
+    try {
+      const loaded = await loadDecks(workspace.root, createNodeDeckFs())
+      const port: GdPracticePort = {
+        listDecks: () => Promise.resolve({ ok: true, value: loaded.catalog }),
+        reloadDecks: () => Promise.resolve({ ok: true, value: loaded.catalog }),
+        getScenarioDetail: (deckId, scenarioId) => Promise.resolve({
+          ok: true,
+          value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
+        }),
+        getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
+      }
+      const { ctx, registrations, remote } = createClientContext({ port })
+      remote.speech = createFakeSpeech().port
+      await apply(ctx)
+      expect(registrations).toHaveLength(1)
+
+      const component = registrations[0]?.component as (props: { t: DrillTranslate }) => ReactElement
+      render(createElement(component, { t: ctx.locale.bind(LOCALE_NAMESPACE) }))
+
+      await screen.findByTestId('gd-voice-status')
+      // The readiness snapshot proves the injected namespace reached the view.
+      expect(await screen.findByRole('combobox', { name: 'Speech provider' })).toBeDefined()
+    } finally {
+      await workspace.dispose()
+    }
   })
 
   it('registers one conversation view entry after the shipped tabs, once mounted', async () => {
@@ -179,6 +211,7 @@ describe('Scenario Drill browser plugin', () => {
           ok: true,
           value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
         }),
+        getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
       }
       const { ctx, registrations } = createClientContext({ port })
       await apply(ctx)

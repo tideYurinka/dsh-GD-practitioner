@@ -79,6 +79,12 @@ export interface DeckCatalog {
   warnings: DeckLoadWarning[]
 }
 
+/** Host-side voice preference the view probes once per mount. */
+export interface VoicePreference {
+  /** Provider id from the plugin row's `speechProviderId`; `null` when unset. */
+  providerId: string | null
+}
+
 /** One discussion turn as authored in the YAML. */
 export interface DiscussionTurn {
   speaker: string

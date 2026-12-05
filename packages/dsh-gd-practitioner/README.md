@@ -26,6 +26,19 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
 - Reveals Speaking Cards in two progressive levels inside the scrolling pane (Level 1: move type,
   trigger cue, source tags with external citation lookup, A4 badge, Exam Outline; Level 2: Practice
   Script and estimated duration) without ever pausing the clocks or moving the dock.
+- Adds Push-to-Talk voice through DSH's own `ctx.remote.speech` namespace, so DSH's official voice
+  input bundle (SenseVoiceSmall) works out of the box and any other registered `SpeechProvider` can
+  be targeted from the top status strip, with `speechProviderId` as the default preference. The
+  plugin ships no ASR backend of its own.
+- Probes the microphone permission and speech readiness when the view mounts and keeps the result in
+  a non-blocking top status strip (allow the microphone, prepare a model, pick a provider, switch to
+  keyboard). Missing, unauthorized, or unready voice degrades to the pure keyboard loop without
+  changing layout.
+  Holding `Space` or the primary button records, releasing freezes the speaking clock and transcribes
+  with the deck's card language, and the recognized transcript lands in the response box without
+  stealing focus, so one more `Space` submits. Taps under 400 ms never send audio, a failed or empty
+  transcription keeps the WAV and both timers for a retry, `Esc` cancels recognition, and losing the
+  page focus, hiding the tab, or unmounting the view stops every track and aborts the request.
 - Styles everything from `--dsw-*` design tokens, so light and dark follow DSH, and speaks both
   English and Chinese through the client locale service.
 
@@ -51,7 +64,7 @@ The bundle inserts one plugin row, `gd-practitioner`. Its validated `Config`:
 | `decksRoot` | `local-prep` | Decks root, relative to the Host working directory or absolute. |
 | `coachModel` | – | Explicit Coach Agent model route; omitted, the Coach inherits the host session route. |
 | `coachCommentLanguage` | `zh-en` | Language of Coach Agent commentary. |
-| `speechProviderId` | – | Speech provider used for Push-to-Talk; omitted, the user's selected provider applies. |
+| `speechProviderId` | – | Default speech provider; the strip's own selection wins while set. Otherwise `sensevoice-local`, then DSH's selection. |
 | `defaultWpm` | `150` | Default Speaking Card reveal pace (120, 150, or 180). |
 
 ## Development
@@ -66,8 +79,15 @@ pnpm build         # emits lib/host.js and lib/client.js, then verifies both art
 `pnpm build` must run before installing the bundle, because `lib/` is a build artifact.
 
 The Host half exposes `GdPracticeService` (`gdPractice` Remote namespace) with `listDecks`,
-`reloadDecks`, and `getScenarioDetail`. The browser half mounts the matching Remote contribution
-(`src/client/gd-practice-contribution.ts`) and registers the view only while `remote.gdPractice` is
-available; the descriptors are declared by hand because this bundle lives outside the Harness
-workspace that generates them, and they carry the same endpoints, wire names, and argument order
-the gateway checks against the Host methods.
+`reloadDecks`, `getScenarioDetail`, and `getVoicePreference`. The browser half mounts the matching
+Remote contribution (`src/client/gd-practice-contribution.ts`) and registers the view only while
+`remote.gdPractice` is available; the descriptors are declared by hand because this bundle lives
+outside the Harness workspace that generates them, and they carry the same endpoints, wire names, and
+argument order the gateway checks against the Host methods.
+
+`src/client/speech/speech-port.ts` is a narrow view of `ctx.remote.speech` (`follow`, `configure`,
+`prepare`, `transcribe`), and `src/client/voice/` holds everything else voice-shaped: the browser
+capture and WAV encoder, the readiness decisions, the top status strip, the live waveform, and the
+Push-to-Talk controller. The Client seam in `tests/scenario-drill-voice.client.spec.tsx` renders
+`<ScenarioDrillView />` against stubbed speech and audio ports, so no test needs a microphone or a
+running recognizer.

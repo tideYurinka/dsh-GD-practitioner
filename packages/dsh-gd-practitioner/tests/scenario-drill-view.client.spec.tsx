@@ -36,6 +36,7 @@ function fixturePort(catalog: DeckCatalog, details: Map<string, ScenarioDetail>)
       return ok(catalog)
     },
     getScenarioDetail: (deckId, scenarioId) => ok(details.get(`${deckId}/${scenarioId}`) ?? null),
+    getVoicePreference: () => ok({ providerId: null }),
   }
   return port
 }
@@ -224,6 +225,7 @@ describe('Scenario Drill view', () => {
       listDecks: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       reloadDecks: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       getScenarioDetail: () => Promise.resolve({ ok: true, value: null }),
+      getVoicePreference: () => Promise.resolve({ ok: true, value: { providerId: null } }),
     }
     render(<ScenarioDrillView t={translator('en')} port={failing} />)
 

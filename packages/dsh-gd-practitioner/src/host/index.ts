@@ -65,7 +65,10 @@ export const inject = ['fs']
  * @param config - validated row configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  ctx.plugin(GdPracticeService, { decksRoot: config.decksRoot })
+  ctx.plugin(GdPracticeService, {
+    decksRoot: config.decksRoot,
+    speechProviderId: config.speechProviderId,
+  })
 }
 
 export { GdPracticeService }

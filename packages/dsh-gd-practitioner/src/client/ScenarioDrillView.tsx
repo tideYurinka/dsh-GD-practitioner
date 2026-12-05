@@ -8,19 +8,44 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { DeckCatalog, DeckSummary, ScenarioDetail } from '../shared/contract.js'
 import type { DrillSubmission, DrillWpm } from './drill/machine.js'
-import { toDrillWpm } from './drill/machine.js'
-import { DrillWorkspace } from './drill/DrillWorkspace.js'
+import { DRILL_CONSTANTS, toDrillWpm } from './drill/machine.js'
+import { DrillWorkspace, type DrillVoiceConfig } from './drill/DrillWorkspace.js'
 import styles from './ScenarioDrillView.module.css'
 import type { DrillTranslate, GdPracticePort } from './remote-port.js'
+import type { SpeechCatalogLike, SpeechPort } from './speech/speech-port.js'
+import type { VoiceAudioPort } from './voice/capture.js'
+import { useVoiceRuntime } from './voice/useVoiceRuntime.js'
+import { VoiceStatusBar } from './voice/VoiceStatusBar.js'
 
 /** LocalStorage key holding the reader's chosen reveal pace. */
 const WPM_STORAGE_KEY = 'gd-practitioner.wpm'
+/** Longest formal recording; 120 s of 16 kHz mono PCM16 stays under the 4 MiB intake limit. */
+const DRILL_MAX_SECONDS = DRILL_CONSTANTS.MAX_SPEAKING_MS / 1000
+/** Bytes one second of 16 kHz mono PCM16 adds after the 44-byte WAV header. */
+const WAV_BYTES_PER_SECOND = 16_000 * 2
+/** WAV header the encoder writes before the sample data. */
+const WAV_HEADER_BYTES = 44
+
+/**
+ * Length the formal recording may reach: the drill's own cap, the Host's
+ * duration limit, and the Host's WAV byte limit, whichever is tightest.
+ * @param catalog - readiness snapshot carrying the Host's intake limits.
+ */
+function allowedRecordingSeconds(catalog: SpeechCatalogLike | null): number {
+  if (catalog === null) return DRILL_MAX_SECONDS
+  const byBytes = Math.floor((catalog.maxAudioBytes - WAV_HEADER_BYTES) / WAV_BYTES_PER_SECOND)
+  return Math.max(1, Math.min(catalog.maxDurationSeconds, DRILL_MAX_SECONDS, byBytes))
+}
 
 /** Props of the view; the slot registration and tests supply them. */
 export interface ScenarioDrillViewProps {
   t: DrillTranslate
   /** Deck operations; absent when the Host namespace is not mounted in this window. */
   port: GdPracticePort | undefined
+  /** DSH's speech Remote; absent when the official voice bundle is not enabled. */
+  speech?: SpeechPort
+  /** Browser microphone boundary; tests inject a stub. */
+  audio?: VoiceAudioPort
   /** Receives one finished keyboard turn; the Host persistence port is wired later. */
   onSubmit?: (submission: DrillSubmission) => void
 }
@@ -42,9 +67,9 @@ function readStoredWpm(): DrillWpm {
 
 /**
  * Render the Scenario Drill workspace.
- * @param props - translate seat, the deck operations port, and the submission port.
+ * @param props - translate seat, the deck operations port, the voice ports, and the submission port.
  */
-export function ScenarioDrillView({ t, port, onSubmit }: ScenarioDrillViewProps) {
+export function ScenarioDrillView({ t, port, speech, audio, onSubmit }: ScenarioDrillViewProps) {
   const [catalog, setCatalog] = useState<DeckCatalog | null>(null)
   const [listError, setListError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -52,6 +77,19 @@ export function ScenarioDrillView({ t, port, onSubmit }: ScenarioDrillViewProps)
   const [scenarioId, setScenarioId] = useState<string | null>(null)
   const [pane, setPane] = useState<DetailState>({ scenarioId: null, detail: null, error: null })
   const [wpm, setWpm] = useState<DrillWpm>(readStoredWpm)
+  const [configuredProviderId, setConfiguredProviderId] = useState<string | null>(null)
+
+  // The voice preflight belongs to the whole view, not to one scenario card.
+  const voice = useVoiceRuntime({ speech, audio, configuredProviderId })
+
+  useEffect(() => {
+    if (port === undefined) return
+    let cancelled = false
+    void port.getVoicePreference().then((result) => {
+      if (!cancelled && result.ok) setConfiguredProviderId(result.value.providerId)
+    })
+    return () => { cancelled = true }
+  }, [port])
 
   const loadCatalog = useCallback(async (reload: boolean): Promise<void> => {
     if (port === undefined) return
@@ -135,6 +173,22 @@ export function ScenarioDrillView({ t, port, onSubmit }: ScenarioDrillViewProps)
     activeDeck?.stages.find(stage => stage.id === stageId)?.label
   const pendingDetail = pane.scenarioId !== activeScenarioId
 
+  // The drill speaks only while the preflight says voice is usable for this deck's language.
+  const { status: voiceStatus, speech: speechPort, audio: audioPort, catalog: speechCatalog, reportCaptureFailure } = voice
+  const cardLanguage = activeDeck?.cardLanguage ?? 'auto'
+  const drillVoice = useMemo<DrillVoiceConfig | undefined>(() => {
+    if (voiceStatus.mode !== 'voice' || speechPort === undefined || audioPort === undefined) return undefined
+    if (voiceStatus.providerId === null) return undefined
+    return {
+      speech: speechPort,
+      audio: audioPort,
+      providerId: voiceStatus.providerId,
+      language: cardLanguage,
+      maxDurationSeconds: allowedRecordingSeconds(speechCatalog),
+      onDegraded: reportCaptureFailure,
+    }
+  }, [audioPort, cardLanguage, reportCaptureFailure, speechCatalog, speechPort, voiceStatus.mode, voiceStatus.providerId])
+
   return (
     <section className={styles.workspace} data-testid="gd-workspace">
       <header className={styles.topBar}>
@@ -178,6 +232,8 @@ export function ScenarioDrillView({ t, port, onSubmit }: ScenarioDrillViewProps)
             </span>
           )}
         </div>
+
+        <VoiceStatusBar voice={voice} t={t} />
       </header>
 
       <div className={styles.body}>
@@ -241,6 +297,7 @@ export function ScenarioDrillView({ t, port, onSubmit }: ScenarioDrillViewProps)
                       stageLabel={stageOf(pane.detail.stage)}
                       wpm={wpm}
                       t={t}
+                      voice={drillVoice}
                       onWpmChange={changeWpm}
                       onSubmit={onSubmit}
                       onNavigate={navigate}
