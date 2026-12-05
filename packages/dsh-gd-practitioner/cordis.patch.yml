@@ -1,0 +1,6 @@
+# The bundle's single row: the Scenario Drill plugin with its default config.
+# Set `config.decksRoot` to point at another decks root.
+- insert:
+    - id: gd-practitioner
+      name: '@local/dsh-gd-practitioner'
+      config: {}

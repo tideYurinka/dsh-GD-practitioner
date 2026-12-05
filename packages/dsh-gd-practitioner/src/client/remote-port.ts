@@ -1,0 +1,42 @@
+/**
+ * The view's only outer dependency: the `gdPractice` Remote namespace the Host
+ * service exposes. Keeping it behind this port lets the component be rendered
+ * against a fake in tests, and lets the Host wire change without touching the view.
+ */
+import type { DeckCatalog, ScenarioDetail } from '../shared/contract.js'
+
+/** Failure a Remote call settles with. */
+export interface RemoteFailureLike {
+  readonly message: string
+}
+
+/** Result shape of one Remote call, as the DSH Remote carrier reports it. */
+export type RemoteResultLike<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: RemoteFailureLike }
+
+/** Read-only deck operations the browsing view consumes. */
+export interface GdPracticePort {
+  listDecks(): Promise<RemoteResultLike<DeckCatalog>>
+  reloadDecks(): Promise<RemoteResultLike<DeckCatalog>>
+  getScenarioDetail(deckId: string, scenarioId: string): Promise<RemoteResultLike<ScenarioDetail | null>>
+}
+
+/**
+ * Pick the `gdPractice` namespace off the Client Remote service.
+ * @param remote - `ctx.remote`; the namespace exists only while its Host methods are mounted.
+ * @returns the namespace, or `undefined` when it is not mounted in this window.
+ */
+export function resolveGdPracticePort(remote: unknown): GdPracticePort | undefined {
+  if (typeof remote !== 'object' || remote === null) return undefined
+  const namespace = (remote as Record<string, unknown>)['gdPractice']
+  if (typeof namespace !== 'object' || namespace === null) return undefined
+  const candidate = namespace as Partial<GdPracticePort>
+  const complete = typeof candidate.listDecks === 'function'
+    && typeof candidate.reloadDecks === 'function'
+    && typeof candidate.getScenarioDetail === 'function'
+  return complete ? candidate as GdPracticePort : undefined
+}
+
+/** Translate one dictionary key of the `gd` locale namespace. */
+export type DrillTranslate = (key: string, params?: Record<string, unknown>) => string

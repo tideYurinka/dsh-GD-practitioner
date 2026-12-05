@@ -1,0 +1,196 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen } from '@testing-library/react'
+import { createElement, type ReactElement } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { GD_PRACTICE_CONTRIBUTION } from '../src/client/gd-practice-contribution.js'
+import {
+  apply,
+  inject,
+  LOCALE_NAMESPACE,
+  VIEW_ID,
+  VIEW_ORDER,
+  type ClientContext,
+} from '../src/client/plugin.js'
+import type { DrillTranslate, GdPracticePort } from '../src/client/remote-port.js'
+import { loadDecks } from '../src/host/deck-loader.js'
+import en from '../locale/en.json'
+import zh from '../locale/zh.json'
+import { createFixtureWorkspace, createNodeDeckFs } from './support/fixture-decks.js'
+
+const EN: Record<string, string> = en.messages
+const ZH: Record<string, string> = zh.messages
+
+/** Client context stand-in recording what the plugin mounts and registers. */
+function createClientContext(init: { port?: GdPracticePort } = {}) {
+  const dictionaries = new Map<string, Record<string, string>>()
+  const effects: Array<{ label: string; dispose: () => void }> = []
+  const injections: string[] = []
+  const dependencyRequests: string[][] = []
+  const registrations: Array<{ options: Record<string, unknown>; component: unknown }> = []
+  const mounts: unknown[] = []
+  const order: string[] = []
+  const state = { active: 'en' as 'en' | 'zh' }
+
+  const remote: {
+    gdPractice?: unknown
+    $mount(contribution: unknown): Promise<() => Promise<void>>
+  } = {
+    async $mount(contribution: unknown): Promise<() => Promise<void>> {
+      order.push('mount')
+      mounts.push(contribution)
+      if (init.port !== undefined) remote.gdPractice = init.port
+      return async () => { delete remote.gdPractice }
+    },
+  }
+
+  const ctx = {
+    remote,
+    locale: {
+      register(namespace: string, locale: string, dictionary: Record<string, string>): () => void {
+        const key = `${namespace}:${locale}`
+        dictionaries.set(key, dictionary)
+        return () => { dictionaries.delete(key) }
+      },
+      bind(namespace: string): DrillTranslate {
+        return (key, params) => {
+          const dictionary = namespace === LOCALE_NAMESPACE && state.active === 'zh' ? ZH : EN
+          return (dictionary[key] ?? key).replace(/\{(\w+)\}/gu, (match, name: string) => String(params?.[name] ?? match))
+        }
+      },
+    },
+    slots: {
+      inject(owner: string, callback: () => () => void): () => void {
+        injections.push(owner)
+        return callback()
+      },
+      register(options: Record<string, unknown>, component: unknown): () => void {
+        order.push('register')
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+    inject(deps: string[], callback: (child: ClientContext) => void): void {
+      dependencyRequests.push(deps)
+      callback(ctx as unknown as ClientContext)
+    },
+    effect(effect: () => () => void, label: string): void {
+      effects.push({ label, dispose: effect() })
+    },
+  }
+  return {
+    ctx: ctx as unknown as ClientContext,
+    dictionaries,
+    effects,
+    injections,
+    dependencyRequests,
+    registrations,
+    mounts,
+    order,
+    state,
+    remote,
+  }
+}
+
+afterEach(cleanup)
+
+describe('Scenario Drill browser plugin', () => {
+  it('requires the slot, locale, and remote services', () => {
+    expect(inject).toEqual(['slots', 'locale', 'remote'])
+  })
+
+  it('registers bilingual gd dictionaries covering every UI key', async () => {
+    const { ctx, dictionaries } = createClientContext()
+    await apply(ctx)
+
+    expect([...dictionaries.keys()]).toEqual([`${LOCALE_NAMESPACE}:en`, `${LOCALE_NAMESPACE}:zh`])
+    expect(Object.keys(dictionaries.get(`${LOCALE_NAMESPACE}:en`) ?? {}).sort())
+      .toEqual(Object.keys(dictionaries.get(`${LOCALE_NAMESPACE}:zh`) ?? {}).sort())
+    expect(Object.keys(EN).length).toBeGreaterThan(20)
+  })
+
+  it('drops both dictionaries when its effect is disposed', async () => {
+    const { ctx, dictionaries, effects } = createClientContext()
+    await apply(ctx)
+
+    expect(effects.map(entry => entry.label)).toEqual(['gd-practitioner: locale dictionaries'])
+    effects[0]?.dispose()
+    expect(dictionaries.size).toBe(0)
+  })
+
+  it('mounts the gdPractice Remote contribution and waits for its namespace', async () => {
+    const { ctx, mounts, dependencyRequests, order } = createClientContext()
+    await apply(ctx)
+
+    expect(mounts).toEqual([GD_PRACTICE_CONTRIBUTION])
+    expect(dependencyRequests).toEqual([['remote.gdPractice']])
+    expect(order[0]).toBe('mount')
+  })
+
+  it('describes exactly the Host endpoints, wire names, and argument order', () => {
+    expect(GD_PRACTICE_CONTRIBUTION.package).toBe('@local/dsh-gd-practitioner')
+    expect(GD_PRACTICE_CONTRIBUTION.descriptors.map(descriptor => [
+      descriptor.namespace,
+      descriptor.method,
+      descriptor.parameters.map(parameter => parameter.wire),
+      descriptor.invocation.kind,
+    ])).toEqual([
+      ['gdPractice', 'listDecks', [], 'direct'],
+      ['gdPractice', 'reloadDecks', [], 'direct'],
+      ['gdPractice', 'getScenarioDetail', ['deckId', 'scenarioId'], 'direct'],
+    ])
+  })
+
+  it('registers one conversation view entry after the shipped tabs, once mounted', async () => {
+    const { ctx, injections, registrations, order } = createClientContext()
+    await apply(ctx)
+
+    expect(order).toEqual(['mount', 'register'])
+    expect(injections).toEqual(['conversation.view'])
+    expect(registrations).toHaveLength(1)
+    expect(registrations[0]?.options).toMatchObject({
+      name: 'conversation.view',
+      id: VIEW_ID,
+      order: VIEW_ORDER,
+      locale: LOCALE_NAMESPACE,
+    })
+    expect(VIEW_ID).toBe('gd-scenario-drill')
+    expect(VIEW_ORDER).toBeGreaterThan(0)
+  })
+
+  it('re-reads its tab label per projection so it follows the active locale', async () => {
+    const { ctx, registrations, state } = createClientContext()
+    await apply(ctx)
+    const label = registrations[0]?.options['label'] as () => string
+
+    expect(label()).toBe('Scenario Drill')
+    state.active = 'zh'
+    expect(label()).toBe('情景演练')
+  })
+
+  it('renders the deck browser through the namespace it mounted', async () => {
+    const workspace = await createFixtureWorkspace()
+    try {
+      const loaded = await loadDecks(workspace.root, createNodeDeckFs())
+      const port: GdPracticePort = {
+        listDecks: () => Promise.resolve({ ok: true, value: loaded.catalog }),
+        reloadDecks: () => Promise.resolve({ ok: true, value: loaded.catalog }),
+        getScenarioDetail: (deckId, scenarioId) => Promise.resolve({
+          ok: true,
+          value: loaded.decks.get(deckId)?.scenarios.get(scenarioId) ?? null,
+        }),
+      }
+      const { ctx, registrations } = createClientContext({ port })
+      await apply(ctx)
+
+      const component = registrations[0]?.component as (props: { t: DrillTranslate }) => ReactElement
+      const t = ctx.locale.bind(LOCALE_NAMESPACE)
+      render(createElement(component, { t }))
+
+      expect(await screen.findByTestId('gd-detail')).toBeDefined()
+      expect((screen.getByRole('combobox', { name: 'Scenario deck' }) as HTMLSelectElement).value).toBe('sample-deck')
+    } finally {
+      await workspace.dispose()
+    }
+  })
+})

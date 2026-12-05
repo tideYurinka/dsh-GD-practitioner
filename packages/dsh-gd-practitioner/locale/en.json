@@ -1,0 +1,36 @@
+{
+  "meta": {
+    "title": "Scenario Drill",
+    "description": "Browses local Scenario Decks and drills one discussion scenario above the composer."
+  },
+  "messages": {
+    "view.label": "Scenario Drill",
+    "mode.group": "Practice mode",
+    "mode.scenarioDrill": "Scenario Drill",
+    "mode.mockDiscussion": "Mock Discussion",
+    "mode.mockDiscussionHint": "Mock Discussion arrives with a later release.",
+    "deck.label": "Scenario deck",
+    "deck.reload": "Reload decks",
+    "deck.reloading": "Reloading…",
+    "tree.label": "Scenarios",
+    "tree.empty": "This deck holds no scenario cards yet.",
+    "warnings.count": "{count} load warning(s)",
+    "detail.empty": "Select a scenario to read it.",
+    "detail.background": "Background",
+    "detail.priorTurns": "Prior turns",
+    "detail.noPriorTurns": "No prior turns.",
+    "detail.latestTurn": "Latest turn",
+    "detail.speakingCards": "Speaking cards",
+    "detail.outline": "Exam outline",
+    "detail.practiceScript": "Practice script",
+    "detail.seconds": "About {seconds}s",
+    "detail.a4": "A4",
+    "detail.stage": "Stage",
+    "state.loading": "Loading Scenario Decks…",
+    "state.noDecks": "No Scenario Deck found under {root}.",
+    "state.listFailed": "Could not read Scenario Decks: {message}",
+    "state.loadingScenario": "Loading scenario…",
+    "state.detailFailed": "Could not read this scenario: {message}",
+    "state.unavailable": "Scenario Drill data is unavailable in this window."
+  }
+}

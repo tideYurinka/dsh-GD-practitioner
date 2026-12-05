@@ -1,0 +1,114 @@
+/**
+ * Wire contract shared by the Host service and the browser view. Everything here
+ * is plain JSON: it crosses the DSH Remote boundary unchanged and never carries
+ * parsed YAML internals such as Sets or class instances.
+ */
+
+/** Why one deck file was skipped or one scenario card was rejected. */
+export type DeckLoadWarningCode =
+  | 'deck_invalid'
+  | 'yaml_parse'
+  | 'schema_invalid'
+  | 'strict_language'
+  | 'a4_invalid'
+
+/** One non-blocking load problem, reported beside the cards that did load. */
+export interface DeckLoadWarning {
+  /** Deck directory slug the file belongs to. */
+  deckId: string
+  /** Deck-relative path of the offending file. */
+  file: string
+  /** Scenario id when the file parsed far enough to name one. */
+  scenarioId?: string
+  code: DeckLoadWarningCode
+  /** Diagnostic text; the view localizes the label and shows this verbatim. */
+  message: string
+}
+
+/** Source kinds declared by the deck schema. */
+export type SourceKind = 'main' | 'assigned_source' | 'peer_source' | 'external'
+
+/** Which reading a scenario's turn is anchored in. */
+export type SourcePerspective = 'core' | 'peer' | 'cross' | 'open'
+
+/** One `sourceCatalog` entry as the view needs it. */
+export interface SourceEntryView {
+  id: string
+  /** Static bracket code without brackets, e.g. `M` or `1`. */
+  tag: string
+  kind: SourceKind
+  label: string
+}
+
+/** A deck stage the scenario tree groups by. */
+export interface StageView {
+  id: string
+  label: string
+  description: string
+  targetDurationMinutes?: string
+}
+
+/** One row of the scenario tree. */
+export interface ScenarioRef {
+  id: string
+  order: number
+  title: string
+  stage: string
+  likelihood: number
+}
+
+/** A loaded deck as the deck switcher and scenario tree consume it. */
+export interface DeckSummary {
+  id: string
+  title: string
+  cardLanguage: string
+  strictExamLanguage: boolean
+  stages: StageView[]
+  scenarios: ScenarioRef[]
+}
+
+/** Everything the browsing view needs for its deck switcher and tree. */
+export interface DeckCatalog {
+  /** Resolved decks root the scan read, shown when it holds no deck. */
+  decksRoot: string
+  decks: DeckSummary[]
+  warnings: DeckLoadWarning[]
+}
+
+/** One discussion turn as authored in the YAML. */
+export interface DiscussionTurn {
+  speaker: string
+  text: string
+}
+
+/** A recommended Speaking Card with its source references resolved. */
+export interface SpeakingCardView {
+  id: string
+  moveType: string
+  whenToUse: string
+  /** Resolved `sourceCatalog` entries, in declaration order. */
+  sourceRefs: SourceEntryView[]
+  examOutline: string[]
+  practiceScript: {
+    text: string
+    estimatedSeconds: number
+  }
+  /** Whether the deck's optional A4 manifest compiles this card. */
+  includedInA4: boolean
+}
+
+/** One scenario card as the reading pane consumes it. */
+export interface ScenarioDetail {
+  deckId: string
+  id: string
+  order: number
+  title: string
+  stage: string
+  sourcePerspective: SourcePerspective
+  likelihood: number
+  likelihoodReason?: string
+  background: string
+  priorTurns: DiscussionTurn[]
+  latestTurn: DiscussionTurn
+  speakingCards: SpeakingCardView[]
+}

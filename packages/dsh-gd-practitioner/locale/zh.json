@@ -1,0 +1,36 @@
+{
+  "meta": {
+    "title": "情景演练",
+    "description": "浏览本地情景库，并在输入框上方演练单个讨论情景。"
+  },
+  "messages": {
+    "view.label": "情景演练",
+    "mode.group": "练习模式",
+    "mode.scenarioDrill": "情景演练",
+    "mode.mockDiscussion": "模拟讨论",
+    "mode.mockDiscussionHint": "模拟讨论将在后续版本推出。",
+    "deck.label": "情景库",
+    "deck.reload": "重新读取",
+    "deck.reloading": "正在重新读取…",
+    "tree.label": "情景列表",
+    "tree.empty": "该情景库还没有情景卡片。",
+    "warnings.count": "{count} 条读取警告",
+    "detail.empty": "选择一个情景查看内容。",
+    "detail.background": "情景背景",
+    "detail.priorTurns": "此前发言",
+    "detail.noPriorTurns": "暂无此前发言。",
+    "detail.latestTurn": "最新发言",
+    "detail.speakingCards": "发言卡片",
+    "detail.outline": "考场大纲",
+    "detail.practiceScript": "训练参考稿",
+    "detail.seconds": "约 {seconds} 秒",
+    "detail.a4": "A4",
+    "detail.stage": "阶段",
+    "state.loading": "正在读取情景库…",
+    "state.noDecks": "在 {root} 下没有找到情景库。",
+    "state.listFailed": "读取情景库失败：{message}",
+    "state.loadingScenario": "正在读取情景…",
+    "state.detailFailed": "读取该情景失败：{message}",
+    "state.unavailable": "当前窗口无法获取情景演练数据。"
+  }
+}

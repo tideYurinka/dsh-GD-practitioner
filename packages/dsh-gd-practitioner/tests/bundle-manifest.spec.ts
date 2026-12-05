@@ -1,0 +1,103 @@
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import { load as parseYaml } from 'js-yaml'
+import { describe, expect, it } from 'vitest'
+
+const packageRoot = process.cwd()
+
+interface PackageManifest {
+  name: string
+  exports: Record<string, string>
+  files: string[]
+  dsh: {
+    bundle: { patch: string }
+    client: { platform: string; immediately?: boolean; inject?: string[] }
+  }
+}
+
+async function readJson<T>(relativePath: string): Promise<T> {
+  return JSON.parse(await readFile(join(packageRoot, relativePath), 'utf8')) as T
+}
+
+/** One loader patch entry; only the fields this bundle declares are read. */
+interface PatchRow {
+  insert: Array<{ id: string; name: string; config?: Record<string, unknown> }>
+}
+
+describe('bundle manifest', () => {
+  it('declares both runtime entries, locales, and the icon as exported resources', async () => {
+    const manifest = await readJson<PackageManifest>('package.json')
+
+    expect(manifest.name).toBe('@local/dsh-gd-practitioner')
+    expect(manifest.dsh.bundle.patch).toBe('./cordis.patch.yml')
+    expect(manifest.dsh.client.platform).toBe('web')
+    expect(manifest.exports['.']).toBe('./lib/host.js')
+    expect(manifest.exports['./client']).toBe('./lib/client.js')
+    expect(manifest.exports['./locale/*.json']).toBe('./locale/*.json')
+    expect(manifest.exports['./icon']).toBe('./icon.svg')
+    expect(manifest.files).toEqual(expect.arrayContaining([
+      'lib/host.js', 'lib/client.js', 'cordis.patch.yml', 'icon.svg', 'locale/*.json',
+    ]))
+  })
+
+  it('inserts exactly one plugin row and no other Harness plugin', async () => {
+    const patch = parseYaml(await readFile(join(packageRoot, 'cordis.patch.yml'), 'utf8')) as PatchRow[]
+
+    expect(patch).toHaveLength(1)
+    expect(patch[0]?.insert).toHaveLength(1)
+    const row = patch[0]?.insert[0]
+    expect(row?.name).toBe('@local/dsh-gd-practitioner')
+    expect(row?.id).toBe('gd-practitioner')
+    // The bundle owns one row; agent presets and voice-input rows stay with their own bundles.
+    expect(JSON.stringify(patch)).not.toMatch(/agent-preset|voice-input/iu)
+  })
+
+  it('ships English and Chinese display metadata with aligned message keys', async () => {
+    const english = await readJson<{ meta: { title: string; description: string }; messages: Record<string, string> }>('locale/en.json')
+    const chinese = await readJson<typeof english>('locale/zh.json')
+
+    expect(english.meta.title).toBe('Scenario Drill')
+    expect(chinese.meta.title).toBe('情景演练')
+    expect(english.meta.description).not.toBe(chinese.meta.description)
+    expect(Object.keys(english.messages).sort()).toEqual(Object.keys(chinese.messages).sort())
+    expect(english.messages['view.label']).toBe('Scenario Drill')
+    expect(chinese.messages['view.label']).toBe('情景演练')
+  })
+
+  it('ships an original SVG icon inside the 256 KiB limit', async () => {
+    const icon = await readFile(join(packageRoot, 'icon.svg'))
+    const size = (await stat(join(packageRoot, 'icon.svg'))).size
+
+    expect(size).toBeLessThanOrEqual(256 * 1024)
+    const source = icon.toString('utf8')
+    expect(source).toContain('<svg')
+    // Self-contained artwork: no external image or link references.
+    expect(source).not.toMatch(/<image|href=|xlink:/u)
+  })
+})
+
+describe('view styling', () => {
+  it('derives every style from host design tokens and carries no literal color', async () => {
+    const css = await readFile(join(packageRoot, 'src/client/ScenarioDrillView.module.css'), 'utf8')
+
+    expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/iu)
+    expect(css).not.toMatch(/\brgba?\(|\bhsla?\(/u)
+    const fontFamilies = [...css.matchAll(/font-family:\s*([^;]+);/gu)].map(match => match[1]?.trim() ?? '')
+    expect(fontFamilies.length).toBeGreaterThan(0)
+    expect(fontFamilies.every(value => value.startsWith('var('))).toBe(true)
+    const tokens = css.match(/var\(--(?:dsw|ds)-[a-z0-9-]+\)/gu) ?? []
+    expect(tokens.length).toBeGreaterThan(10)
+    expect(tokens.every(token => /^var\(--(?:dsw-(?:alias|radius|elevation|font)-|ds-font-family-code)/u.test(token)))
+      .toBe(true)
+  })
+
+  it('fills the view and scrolls inside its panes instead of the page', async () => {
+    const css = await readFile(join(packageRoot, 'src/client/ScenarioDrillView.module.css'), 'utf8')
+
+    expect(css).toMatch(/\.workspace\s*\{[^}]*height:\s*100%/u)
+    expect(css).toMatch(/\.workspace\s*\{[^}]*min-height:\s*0/u)
+    expect(css).toMatch(/\.tree\s*\{[^}]*overflow-y:\s*auto/u)
+    expect(css).toMatch(/\.pane\s*\{[^}]*overflow-y:\s*auto/u)
+  })
+})
