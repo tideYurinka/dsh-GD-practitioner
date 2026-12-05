@@ -35,7 +35,7 @@ afterEach(async () => {
 })
 
 describe('Scenario Deck loading', () => {
-  it('loads both scenarios with their stages and rubric-free summaries', () => {
+  it('loads both scenarios with their stages and the rubric scale', () => {
     expect(result.catalog.decks).toHaveLength(1)
     const deck = result.catalog.decks[0]
     expect(deck?.id).toBe('sample-deck')
@@ -43,6 +43,8 @@ describe('Scenario Deck loading', () => {
     expect(deck?.cardLanguage).toBe('en')
     expect(deck?.strictExamLanguage).toBe(true)
     expect(deck?.stages.map(stage => stage.id)).toEqual(['stage1', 'stage2'])
+    // The tree scales its score icons against this, never a hardcoded maximum.
+    expect(deck?.rubric).toEqual({ maxTotalScore: 15 })
     expect(deck?.scenarios.map(scenario => scenario.id)).toEqual([
       'sc-01-opening-summary',
       'sc-02-challenge-assumption',

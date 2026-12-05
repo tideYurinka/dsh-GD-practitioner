@@ -75,6 +75,9 @@ function fixturePort(
     },
     retryDrillAttempt: () => new Promise<RemoteResultLike<DrillAttempt>>(() => {}),
     followAttemptStream: () => (async function* empty() { /* no review in the voice tests */ })(),
+    listAttempts: () => ok([]),
+    deleteDrillAttempt: () => ok(false),
+    followStore: () => (async function* empty() { /* no history stream in the voice tests */ })(),
   }
   return port
 }

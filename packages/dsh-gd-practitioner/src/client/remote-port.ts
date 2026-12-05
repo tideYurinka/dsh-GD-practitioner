@@ -7,6 +7,8 @@ import type {
   AttemptStreamEvent,
   DeckCatalog,
   DrillAttempt,
+  DrillAttemptSummary,
+  DrillStoreEvent,
   DrillSubmissionInput,
   ScenarioDetail,
   VoicePreference,
@@ -36,6 +38,12 @@ export interface GdPracticePort {
   retryDrillAttempt(attemptId: string): Promise<RemoteResultLike<DrillAttempt>>
   /** Follow one attempt's review; dropping the signal never stops the Host's evaluation. */
   followAttemptStream(attemptId: string, signal: AbortSignal): AsyncIterable<AttemptStreamEvent>
+  /** One deck's attempt history, newest first and bounded by the Host. */
+  listAttempts(deckId: string, limit?: number): Promise<RemoteResultLike<DrillAttemptSummary[]>>
+  /** Remove one attempt record. User-only: the Agent tool never exposes it. */
+  deleteDrillAttempt(attemptId: string): Promise<RemoteResultLike<boolean>>
+  /** Follow one deck's tree state across every open view. */
+  followStore(deckId: string, signal: AbortSignal): AsyncIterable<DrillStoreEvent>
 }
 
 /**
@@ -55,6 +63,9 @@ export function resolveGdPracticePort(remote: unknown): GdPracticePort | undefin
     && typeof candidate.submitDrillAttempt === 'function'
     && typeof candidate.retryDrillAttempt === 'function'
     && typeof candidate.followAttemptStream === 'function'
+    && typeof candidate.listAttempts === 'function'
+    && typeof candidate.deleteDrillAttempt === 'function'
+    && typeof candidate.followStore === 'function'
   return complete ? candidate as GdPracticePort : undefined
 }
 

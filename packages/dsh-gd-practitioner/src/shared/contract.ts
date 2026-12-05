@@ -61,6 +61,11 @@ export interface ScenarioRef {
   likelihood: number
 }
 
+/** The deck's grading scale, used to scale the tree's score icons. */
+export interface DeckRubricView {
+  maxTotalScore: number
+}
+
 /** A loaded deck as the deck switcher and scenario tree consume it. */
 export interface DeckSummary {
   id: string
@@ -69,6 +74,7 @@ export interface DeckSummary {
   strictExamLanguage: boolean
   stages: StageView[]
   scenarios: ScenarioRef[]
+  rubric?: DeckRubricView
 }
 
 /** Everything the browsing view needs for its deck switcher and tree. */
@@ -207,3 +213,36 @@ export interface DrillSubmissionInput {
 export type AttemptStreamEvent =
   | { readonly kind: 'review'; readonly markdown: string; readonly status: DrillAttemptStatus }
   | { readonly kind: 'settled'; readonly attempt: DrillAttempt }
+
+/** How many recent attempts one tree listing or stream snapshot carries. */
+export const ATTEMPT_WINDOW_LIMIT = 200
+
+/**
+ * One attempt as the scenario tree renders it. The tree never needs the
+ * transcript or the raw review, so those never cross the wire for a history row.
+ */
+export interface DrillAttemptSummary {
+  id: string
+  scenarioId: string
+  status: DrillAttemptStatus
+  createdAt: string
+  lastActiveAt: string
+  waitTimeMs: number
+  speakingTimeMs: number
+  /** Scenario title as it read when the attempt was submitted. */
+  title: string
+  /** Sum of the rubric dimensions the coach scored; absent until an evaluation settles. */
+  totalScore?: number
+}
+
+/**
+ * One item of the deck's attempt stream: the complete tree snapshot after a
+ * storage-domain write, or a notice that the deck was re-read from disk.
+ */
+export type DrillStoreEvent =
+  | {
+    readonly kind: 'attempts'
+    readonly deckId: string
+    readonly attempts: readonly DrillAttemptSummary[]
+  }
+  | { readonly kind: 'reload'; readonly deckId: string }

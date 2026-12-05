@@ -432,3 +432,31 @@ describe('Failed attempt recovery', () => {
     await expect(service.retryDrillAttempt(attempt.id)).rejects.toThrow(/not retryable/u)
   })
 })
+
+describe('Drill Attempt deletion', () => {
+  it('disposes the live Coach Session of the attempt it removes', async () => {
+    const { service, coach, facility } = await mount()
+    const attempt = await service.submitDrillAttempt(DECK, submission(), 'outer-session')
+    await settle()
+    expect(coach.session().disposed).toBe(false)
+
+    expect(await service.deleteDrillAttempt(attempt.id)).toBe(true)
+
+    expect(coach.session().disposed).toBe(true)
+    expect(facility.records.has(attempt.id)).toBe(false)
+  })
+
+  it('never resurrects a deleted attempt whose evaluation was still streaming', async () => {
+    const { service, coach, facility } = await mount()
+    const attempt = await service.submitDrillAttempt(DECK, submission(), '')
+    await settle()
+
+    await service.deleteDrillAttempt(attempt.id)
+    coach.stream('## Overall\nLate review')
+    coach.endTurn()
+    await settle()
+
+    expect(facility.records.has(attempt.id)).toBe(false)
+    expect(coach.session().disposed).toBe(true)
+  })
+})

@@ -146,6 +146,9 @@ describe('Scenario Drill browser plugin', () => {
       ['gdPractice', 'submitDrillAttempt', ['deckId', 'submission', 'parentSessionId'], 'direct', 'unary', null],
       ['gdPractice', 'retryDrillAttempt', ['attemptId'], 'direct', 'unary', null],
       ['gdPractice', 'followAttemptStream', ['attemptId'], 'direct', 'stream', 'signal'],
+      ['gdPractice', 'listAttempts', ['deckId', 'limit'], 'direct', 'unary', null],
+      ['gdPractice', 'deleteDrillAttempt', ['attemptId'], 'direct', 'unary', null],
+      ['gdPractice', 'followStore', ['deckId'], 'direct', 'stream', 'signal'],
     ])
   })
 
@@ -164,6 +167,9 @@ describe('Scenario Drill browser plugin', () => {
         submitDrillAttempt: () => Promise.reject(new Error('this test never submits')),
         retryDrillAttempt: () => Promise.reject(new Error('this test never retries')),
         followAttemptStream: () => (async function* empty() { /* no review in this test */ })(),
+        listAttempts: () => Promise.resolve({ ok: true, value: [] }),
+        deleteDrillAttempt: () => Promise.resolve({ ok: true, value: false }),
+        followStore: () => (async function* empty() { /* no history stream in this test */ })(),
       }
       const { ctx, registrations, remote } = createClientContext({ port })
       remote.speech = createFakeSpeech().port
@@ -226,6 +232,9 @@ describe('Scenario Drill browser plugin', () => {
         submitDrillAttempt: () => Promise.reject(new Error('this test never submits')),
         retryDrillAttempt: () => Promise.reject(new Error('this test never retries')),
         followAttemptStream: () => (async function* empty() { /* no review in this test */ })(),
+        listAttempts: () => Promise.resolve({ ok: true, value: [] }),
+        deleteDrillAttempt: () => Promise.resolve({ ok: true, value: false }),
+        followStore: () => (async function* empty() { /* no history stream in this test */ })(),
       }
       const { ctx, registrations } = createClientContext({ port })
       await apply(ctx)

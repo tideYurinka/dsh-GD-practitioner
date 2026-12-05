@@ -20,6 +20,7 @@ import type {
   ScenarioDetail,
 } from '../shared/contract.js'
 import type { AttemptStore } from './attempt-store.js'
+import { ChangeSignal } from './change-signal.js'
 import type { CoachConfig } from './coach-config.js'
 import { buildCoachSystemPrompt, buildTurnOnePrompt, type ReviewSubject } from './prompt.js'
 import { parseEvaluation, splitReview } from './review-text.js'
@@ -154,14 +155,14 @@ export interface AttemptRunnerDeps {
 /** Live review state of one attempt: the text so far plus its subscribers. */
 class ReviewRun {
   private accumulated = ''
-  private version = 0
-  private readonly listeners = new Set<() => void>()
+  private readonly changes = new ChangeSignal()
   settled: DrillAttempt | undefined
   visible = ''
+  cancelled = false
 
   /** The change counter a waiter compares against to avoid a missed update. */
   get current(): number {
-    return this.version
+    return this.changes.current
   }
 
   /** The raw reply accumulated so far, structured block included. */
@@ -182,27 +183,23 @@ class ReviewRun {
     this.bump()
   }
 
+  /** Stop the review because its attempt was deleted; subscribers just end. */
+  cancel(): void {
+    this.cancelled = true
+    this.bump()
+  }
+
   /**
    * Wait for the next change or the subscriber's cancellation.
    * @param since - the version the caller already rendered.
    * @param signal - subscriber lifetime.
    */
   async wait(since: number, signal: AbortSignal): Promise<void> {
-    if (this.version !== since || signal.aborted) return
-    await new Promise<void>(resolve => {
-      const done = (): void => {
-        this.listeners.delete(done)
-        signal.removeEventListener('abort', done)
-        resolve()
-      }
-      this.listeners.add(done)
-      signal.addEventListener('abort', done, { once: true })
-    })
+    await this.changes.wait(since, signal)
   }
 
   private bump(): void {
-    this.version += 1
-    for (const listener of [...this.listeners]) listener()
+    this.changes.bump()
   }
 }
 
@@ -260,6 +257,8 @@ export class AttemptRunner {
   private readonly ctx: Context
   private readonly store: AttemptStore
   private readonly runs = new Map<string, ReviewRun>()
+  /** Live Coach handles, so deleting an attempt can release its Session. */
+  private readonly handles = new Map<string, CoachAgentHandle>()
 
   constructor(private readonly deps: AttemptRunnerDeps) {
     this.ctx = deps.ctx
@@ -337,6 +336,22 @@ export class AttemptRunner {
   }
 
   /**
+   * Abandon one attempt's evaluation and release its live Coach Session.
+   *
+   * The stored record is the caller's to delete; Session logs stay untouched,
+   * because deleting history must never erase what was said in that Session.
+   * @param attemptId - attempt whose evaluation must be abandoned.
+   */
+  async abandon(attemptId: string): Promise<void> {
+    const run = this.runs.get(attemptId)
+    const handle = this.handles.get(attemptId)
+    this.runs.delete(attemptId)
+    this.handles.delete(attemptId)
+    run?.cancel()
+    if (handle !== undefined) await handle.dispose()
+  }
+
+  /**
    * Follow one attempt's review until it settles.
    * @param attemptId - attempt identity.
    * @param signal - subscriber lifetime; dropping it never stops the evaluation.
@@ -351,7 +366,7 @@ export class AttemptRunner {
       yield { kind: 'settled', attempt: stored }
       return
     }
-    while (!signal.aborted) {
+    while (!signal.aborted && !run.cancelled) {
       const version = run.current
       yield { kind: 'review', markdown: run.visible, status: run.settled?.status ?? 'submitting' }
       if (run.settled !== undefined) {
@@ -395,7 +410,13 @@ export class AttemptRunner {
       await this.settleFailed(attempt, run, messageOf(error))
       return
     }
+    // The attempt may have been deleted while its Session was being created.
+    if (run.cancelled) {
+      await handle.dispose()
+      return
+    }
     handleRef.handle = handle
+    this.handles.set(attempt.id, handle)
     handle.agent.followup(userMessage(prompt))
   }
 
@@ -482,22 +503,39 @@ export class AttemptRunner {
         failureReason: reason.message ?? reason.kind,
         lastActiveAt: new Date().toISOString(),
       }
+    // A deleted attempt must not be resurrected by the evaluation it outlived.
+    if (run.cancelled) {
+      this.runs.delete(attempt.id)
+      this.handles.delete(attempt.id)
+      await handle.dispose()
+      return
+    }
     try {
       await this.store.put(settled)
     } catch (error) {
       this.ctx.logger.error(error)
       run.finish({ ...attempt, status: 'failed', failureReason: SETTLE_FAILED })
       this.runs.delete(attempt.id)
+      this.handles.delete(attempt.id)
+      await handle.dispose()
+      return
+    }
+    if (run.cancelled) {
+      await this.store.delete(attempt.id)
+      this.handles.delete(attempt.id)
       await handle.dispose()
       return
     }
     run.finish(settled)
     this.runs.delete(attempt.id)
+    this.handles.delete(attempt.id)
     await handle.dispose()
   }
 
   /** Settle an attempt whose Coach Agent never started. */
   private async settleFailed(attempt: DrillAttempt, run: ReviewRun, failureReason: string): Promise<void> {
+    this.runs.delete(attempt.id)
+    if (run.cancelled) return
     const settled: DrillAttempt = {
       ...attempt,
       status: 'failed',
@@ -510,7 +548,6 @@ export class AttemptRunner {
       this.ctx.logger.error(error)
     }
     run.finish(settled)
-    this.runs.delete(attempt.id)
   }
 
   /** The Coach Session's durable lineage and directory facts. */

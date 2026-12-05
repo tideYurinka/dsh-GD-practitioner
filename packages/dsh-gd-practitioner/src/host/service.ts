@@ -13,12 +13,15 @@ import type {
   AttemptStreamEvent,
   DeckCatalog,
   DrillAttempt,
+  DrillAttemptSummary,
+  DrillStoreEvent,
   DrillSubmissionInput,
   ScenarioDetail,
   VoicePreference,
 } from '../shared/contract.js'
 import { AttemptRunner, type LoadedScenario } from './attempt-runner.js'
 import type { AttemptStore } from './attempt-store.js'
+import { AttemptSync } from './attempt-sync.js'
 import type { CoachConfig } from './coach-config.js'
 import { bindDeckFs, type DshFileSystem } from './deck-fs.js'
 import { loadDecks, type DeckLoadResult } from './deck-loader.js'
@@ -48,6 +51,7 @@ export const GD_PRACTICE_SERVICE = 'gdPractice'
 export class GdPracticeService extends TypertRemoteService {
   private loaded: DeckLoadResult | undefined
   private readonly attempts: AttemptRunner
+  private readonly sync: AttemptSync
 
   constructor(ctx: Context, private readonly config: GdPracticeServiceConfig) {
     super(ctx, GD_PRACTICE_SERVICE)
@@ -57,6 +61,8 @@ export class GdPracticeService extends TypertRemoteService {
       coach: config.coach,
       scenario: (deckId, scenarioId) => this.findScenario(deckId, scenarioId),
     })
+    this.sync = new AttemptSync(config.store)
+    ctx.effect(() => () => { this.sync.dispose() }, 'gd-practitioner: attempt change stream')
   }
 
   /** Decks, stages, and scenario rows for the browsing view. */
@@ -68,7 +74,10 @@ export class GdPracticeService extends TypertRemoteService {
   /** Re-read every deck from disk and return the refreshed catalog. */
   @Remote
   async reloadDecks(): Promise<DeckCatalog> {
-    return (await this.load(true)).catalog
+    const loaded = await this.load(true)
+    // Every open view follows this deck's stream, so a manual reload reaches them too.
+    this.sync.reloaded()
+    return loaded.catalog
   }
 
   /** One Scenario Card with its Speaking Cards, or `null` when it is gone. */
@@ -125,6 +134,41 @@ export class GdPracticeService extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   async *followAttemptStream(attemptId: string, signal: AbortSignal): AsyncIterable<AttemptStreamEvent> {
     yield* this.attempts.follow(attemptId, signal)
+  }
+
+  /**
+   * The scenario tree's attempt history for one deck, newest first.
+   * @param deckId - deck the tree shows.
+   * @param limit - rows to return; the Host caps it so a huge history stays cheap.
+   * @returns bounded summaries, without transcripts or review bodies.
+   */
+  @Remote
+  async listAttempts(deckId: string, limit?: number): Promise<DrillAttemptSummary[]> {
+    return this.sync.list(deckId, limit)
+  }
+
+  /**
+   * Delete one stored attempt. User-only: never reachable from an Agent tool.
+   * @param attemptId - attempt to remove.
+   * @returns whether a record was removed.
+   */
+  @Remote
+  async deleteDrillAttempt(attemptId: string): Promise<boolean> {
+    // Release the Coach Session before the record disappears, so a review still
+    // streaming cannot write the deleted attempt back.
+    await this.attempts.abandon(attemptId)
+    return await this.config.store.delete(attemptId)
+  }
+
+  /**
+   * Follow one deck's tree state: attempts and deck reloads.
+   * @param deckId - deck the tree shows.
+   * @param signal - subscriber lifetime.
+   * @returns the current snapshot, then one per change.
+   */
+  @Remote({ mode: 'stream' })
+  async *followStore(deckId: string, signal: AbortSignal): AsyncIterable<DrillStoreEvent> {
+    yield* this.sync.follow(deckId, signal)
   }
 
   /** One Scenario Card with the deck it was read from. */

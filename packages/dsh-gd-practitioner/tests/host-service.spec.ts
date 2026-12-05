@@ -48,6 +48,9 @@ describe('Scenario Drill host service', () => {
       'submitDrillAttempt',
       'retryDrillAttempt',
       'followAttemptStream',
+      'listAttempts',
+      'deleteDrillAttempt',
+      'followStore',
     ])
   })
 

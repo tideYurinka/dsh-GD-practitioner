@@ -131,6 +131,9 @@ function fixturePort(
       return ok(attemptRecord({ id: attemptId, status: 'submitting' }))
     },
     followAttemptStream: (attemptId, signal) => feed.iterate(signal),
+    listAttempts: () => ok([]),
+    deleteDrillAttempt: () => ok(false),
+    followStore: () => (async function* empty() { /* no history stream in these cases */ })(),
   }
   return port
 }
@@ -335,6 +338,9 @@ describe('Scenario Drill view', () => {
       submitDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       retryDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
       followAttemptStream: () => (async function* empty() { /* no review while the carrier is down */ })(),
+      listAttempts: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
+      deleteDrillAttempt: () => Promise.resolve({ ok: false, error: { message: 'carrier stopped' } }),
+      followStore: () => (async function* empty() { /* no stream while the carrier is down */ })(),
     }
     render(<ScenarioDrillView t={translator('en')} port={failing} />)
 

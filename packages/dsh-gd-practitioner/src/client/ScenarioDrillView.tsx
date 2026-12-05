@@ -14,6 +14,9 @@ import { attemptReviewKey, useAttemptReviews } from './review/use-attempt-review
 import styles from './ScenarioDrillView.module.css'
 import type { DrillTranslate, GdPracticePort } from './remote-port.js'
 import type { SpeechCatalogLike, SpeechPort } from './speech/speech-port.js'
+import { deriveTree, type SortMode } from './tree/model.js'
+import { ScenarioTree } from './tree/ScenarioTree.js'
+import { useDrillAttempts } from './tree/use-drill-attempts.js'
 import type { VoiceAudioPort } from './voice/capture.js'
 import { useVoiceRuntime } from './voice/useVoiceRuntime.js'
 import { VoiceStatusBar } from './voice/VoiceStatusBar.js'
@@ -76,6 +79,9 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
   const [busy, setBusy] = useState(false)
   const [deckId, setDeckId] = useState<string | null>(null)
   const [scenarioId, setScenarioId] = useState<string | null>(null)
+  const [archivedId, setArchivedId] = useState<string | null>(null)
+  const [sort, setSort] = useState<SortMode>('likelihood')
+  const [hidePracticed, setHidePracticed] = useState(false)
   const [pane, setPane] = useState<DetailState>({ scenarioId: null, detail: null, error: null })
   const [wpm, setWpm] = useState<DrillWpm>(readStoredWpm)
   const [configuredProviderId, setConfiguredProviderId] = useState<string | null>(null)
@@ -94,9 +100,9 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
 
   const { byScenario: reviews, submit: submitReview, retry: retryReview } = useAttemptReviews(port)
 
-  const loadCatalog = useCallback(async (reload: boolean): Promise<void> => {
+  const loadCatalog = useCallback(async (reload: boolean, quiet = false): Promise<void> => {
     if (port === undefined) return
-    setBusy(true)
+    if (!quiet) setBusy(true)
     setListError(null)
     const result = reload ? await port.reloadDecks() : await port.listDecks()
     setBusy(false)
@@ -121,9 +127,24 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     setScenarioId(current => activeDeck?.scenarios.some(scenario => scenario.id === current)
       ? current
       : activeDeck?.scenarios[0]?.id ?? null)
+    setArchivedId(null)
   }, [activeDeck])
 
   const activeScenarioId = activeDeck === null ? null : scenarioId
+
+  // Another view's write lands here as a fresh attempt window, and a deck reload
+  // reaches every open tab through the same stream.
+  const { attempts, refresh: refreshAttempts } = useDrillAttempts(
+    port,
+    activeDeck?.id ?? null,
+    () => { void loadCatalog(false, true) },
+  )
+
+  const tree = useMemo(() => deriveTree(activeDeck, attempts, {
+    sort,
+    hidePracticed,
+    activeScenarioId,
+  }), [activeDeck, activeScenarioId, attempts, hidePracticed, sort])
 
   useEffect(() => {
     if (port === undefined || activeDeck === null || activeScenarioId === null) {
@@ -140,19 +161,6 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     })()
     return () => { cancelled = true }
   }, [port, activeDeck, activeScenarioId])
-
-  /** The tree's stage groups; navigation follows their concatenation. */
-  const stageGroups = useMemo(() => {
-    if (activeDeck === null) return []
-    return activeDeck.stages
-      .map(stage => ({
-        stage,
-        scenarios: activeDeck.scenarios.filter(scenario => scenario.stage === stage.id),
-      }))
-      .filter(group => group.scenarios.length > 0)
-  }, [activeDeck])
-
-  const orderedScenarios = useMemo(() => stageGroups.flatMap(group => group.scenarios), [stageGroups])
 
   const changeWpm = useCallback((next: DrillWpm) => {
     setWpm(next)
@@ -171,13 +179,27 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
     retryReview(reviewKey)
   }, [retryReview])
 
+  const selectScenario = useCallback((next: string) => {
+    setArchivedId(null)
+    setScenarioId(next)
+  }, [])
+
   const navigate = useCallback((direction: -1 | 1) => {
+    setArchivedId(null)
     setScenarioId(current => {
       if (current === null) return current
-      const index = orderedScenarios.findIndex(scenario => scenario.id === current)
-      return orderedScenarios[index + direction]?.id ?? current
+      const index = tree.visible.findIndex(row => row.ref.id === current)
+      return tree.visible[index + direction]?.ref.id ?? current
     })
-  }, [orderedScenarios])
+  }, [tree.visible])
+
+  const deleteAttempt = useCallback((attemptId: string) => {
+    if (port === undefined) return
+    void (async () => {
+      const result = await port.deleteDrillAttempt(attemptId)
+      if (result.ok) refreshAttempts()
+    })()
+  }, [port, refreshAttempts])
 
   const warnings = catalog?.warnings ?? []
   const stageOf = (stageId: string): string | undefined =>
@@ -252,76 +274,55 @@ export function ScenarioDrillView({ t, port, speech, audio, parentSessionId }: S
       </header>
 
       <div className={styles.body}>
-        <nav className={styles.tree} aria-label={t('tree.label')} data-testid="gd-tree">
-          {activeDeck === null
-            ? <p className={styles.muted}>{listError === null ? t('state.loading') : t('state.listFailed', { message: listError })}</p>
-            : stageGroups.map(({ stage, scenarios }) => (
-              <section key={stage.id} className={styles.stage}>
-                <h3 className={styles.stageTitle}>{stage.label}</h3>
-                <ul className={styles.scenarioList}>
-                  {scenarios.map(scenario => (
-                    <li key={scenario.id}>
-                      <button
-                        type="button"
-                        className={styles.scenarioRow}
-                        aria-current={scenario.id === activeScenarioId ? 'true' : undefined}
-                        onClick={() => { setScenarioId(scenario.id) }}
-                      >
-                        <span className={styles.scenarioTitle}>{scenario.title}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          {activeDeck !== null && activeDeck.scenarios.length === 0
-            ? <p className={styles.muted}>{t('tree.empty')}</p>
-            : null}
-
-          {catalog !== null && catalog.decks.length === 0 && listError === null
-            ? <p className={styles.muted}>{t('state.noDecks', { root: catalog.decksRoot })}</p>
-            : null}
-
-          {warnings.length === 0 ? null : (
-            <section className={styles.warnings} aria-label={t('warnings.count', { count: warnings.length })}>
-              <ul className={styles.warningList}>
-                {warnings.map(warning => (
-                  <li key={`${warning.file}-${warning.code}`} className={styles.warning}>
-                    <span className={styles.warningFile}>{warning.file}</span>
-                    <span className={styles.muted}>{warning.message}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </nav>
+        <ScenarioTree
+          t={t}
+          catalog={catalog}
+          deck={activeDeck}
+          derivation={tree}
+          listError={listError}
+          activeScenarioId={activeScenarioId}
+          activeArchivedId={archivedId}
+          sort={sort}
+          hidePracticed={hidePracticed}
+          onSortChange={setSort}
+          onHidePracticedChange={setHidePracticed}
+          onSelectScenario={selectScenario}
+          onSelectArchived={setArchivedId}
+          onDeleteAttempt={deleteAttempt}
+        />
 
         <div className={styles.pane}>
           {port === undefined
             ? <p className={styles.muted}>{t('state.unavailable')}</p>
-            : pane.error !== null
-              ? <p className={styles.muted}>{t('state.detailFailed', { message: pane.error })}</p>
-              : pendingDetail
-                ? <p className={styles.muted}>{t('state.loadingScenario')}</p>
-                : shownDetail === null
-                  ? <p className={styles.muted}>{t('detail.empty')}</p>
-                  : (
-                    <DrillWorkspace
-                      key={shownDetail.id}
-                      detail={shownDetail}
-                      stageLabel={stageOf(shownDetail.stage)}
-                      wpm={wpm}
-                      t={t}
-                      voice={drillVoice}
-                      onWpmChange={changeWpm}
-                      onSubmit={(submission) => {
-                        if (activeDeck !== null) submitAttempt(activeDeck.id, submission)
-                      }}
-                      review={reviewKey === null ? undefined : reviews.get(reviewKey)}
-                      onRetry={() => { if (reviewKey !== null) retryAttempt(reviewKey) }}
-                      onNavigate={navigate}
-                    />
-                  )}
+            : archivedId !== null
+              ? (
+                <p className={styles.muted} data-testid="gd-archived-pane">
+                  {t('tree.archivedMissing')}
+                </p>
+              )
+              : pane.error !== null
+                ? <p className={styles.muted}>{t('state.detailFailed', { message: pane.error })}</p>
+                : pendingDetail
+                  ? <p className={styles.muted}>{t('state.loadingScenario')}</p>
+                  : shownDetail === null
+                    ? <p className={styles.muted}>{t('detail.empty')}</p>
+                    : (
+                      <DrillWorkspace
+                        key={shownDetail.id}
+                        detail={shownDetail}
+                        stageLabel={stageOf(shownDetail.stage)}
+                        wpm={wpm}
+                        t={t}
+                        voice={drillVoice}
+                        onWpmChange={changeWpm}
+                        onSubmit={(submission) => {
+                          if (activeDeck !== null) submitAttempt(activeDeck.id, submission)
+                        }}
+                        review={reviewKey === null ? undefined : reviews.get(reviewKey)}
+                        onRetry={() => { if (reviewKey !== null) retryAttempt(reviewKey) }}
+                        onNavigate={navigate}
+                      />
+                    )}
         </div>
       </div>
     </section>

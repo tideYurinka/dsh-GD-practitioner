@@ -16,6 +16,15 @@ under `<decksRoot>/<deck-id>/` exactly as they are authored on disk.
   reload button, load-warning indicator), a stage-grouped scenario tree, and a three-zone drill
   workspace: a centred monospace timer bar, an independently scrolling content pane, and a
   fixed-height action dock whose primary button keeps one screen position in every state.
+- Turns the left tree into a readiness dashboard derived in memory from the attempts: practiced / total,
+  average wait (<=2 s green, >2 s amber), and the latest five scores; four in-group orders (likelihood,
+  weakest, recent, deck order) plus a "hide practiced" switch that keeps the drilled card visible until
+  it is left; a 16x16 pie icon per row scaled against the deck's own rubric maximum; reverse-chronological
+  attempt rows with timings, score/status badges, and a confirmation-guarded delete; and a collapsible
+  archived group for attempts whose scenario YAML left the deck.
+- Keeps concurrent views in step through the `listAttempts` listing and the `followStore` stream (new
+  attempts, settled reviews, notes, deletions, deck reloads) while timers, reveal progress, and
+  microphone recording stay inside their own tab.
 - Runs the keyboard-mode drill loop. `comprehending` hides the latest turn and the Speaking Cards;
   finishing comprehension streams the latest turn word by word at the persisted 120/150/180 WPM
   with punctuation pauses; a 300 ms debounce guards the early jump-in, which freezes the revealed
@@ -86,9 +95,11 @@ pnpm build         # emits lib/host.js and lib/client.js, then verifies both art
 
 The Host half exposes `GdPracticeService` (`gdPractice` Remote namespace) with `listDecks`,
 `reloadDecks`, `getScenarioDetail`, `getVoicePreference`, `submitDrillAttempt`,
-`retryDrillAttempt`, and the `@Remote({ mode: 'stream' })` `followAttemptStream`. Decks stay
-read-only on disk; attempts live in `ctx.storageDomain` and are evaluated by one Coach Session per
-attempt, disposed as soon as its turn ends. The browser half mounts the matching Remote contribution
+`retryDrillAttempt`, `listAttempts`, `deleteDrillAttempt`, and the
+`@Remote({ mode: 'stream' })` `followAttemptStream` and `followStore`. Decks stay read-only on
+disk; attempts live in `ctx.storageDomain` and are evaluated by one Coach Session per attempt,
+disposed as soon as its turn ends, and deleting an attempt releases that Session without touching
+its log. The browser half mounts the matching Remote contribution
 (`src/client/gd-practice-contribution.ts`) and registers the view only while `remote.gdPractice` is
 available; the descriptors are declared by hand because this bundle lives outside the Harness
 workspace that generates them, and they carry the same endpoints, wire names, and argument order

@@ -48,6 +48,7 @@ export function memoryFacility(seed: Iterable<DrillAttempt> = []): MemoryFacilit
         put: async (key, value) => {
           records.set(key, schema.parse(value))
         },
+        delete: async key => records.delete(key),
       }
       return {
         spec,

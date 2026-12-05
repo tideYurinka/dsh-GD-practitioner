@@ -293,6 +293,7 @@ async function loadDeck(
       ...(stage.targetDurationMinutes === undefined ? {} : { targetDurationMinutes: stage.targetDurationMinutes }),
     })),
     scenarios: scenarioRefs,
+    rubric: { maxTotalScore: deck.rubric.maxTotalScore },
   }
 
   return { deck, summary, scenarios }

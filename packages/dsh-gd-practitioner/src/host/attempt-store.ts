@@ -87,6 +87,7 @@ export interface AttemptTable {
   get(key: string): DrillAttempt | undefined
   entries(): IterableIterator<[string, DrillAttempt]>
   put(key: string, value: DrillAttempt): Promise<void>
+  delete(key: string): Promise<boolean>
 }
 
 /** The opened domain's surface the store uses. */
@@ -108,6 +109,7 @@ export interface DomainFacilityLike {
  */
 export class AttemptStore {
   private readonly table: AttemptTable
+  private readonly listeners = new Set<() => void>()
 
   private constructor(private readonly domain: AttemptDomain) {
     this.table = domain.table(ATTEMPTS_TABLE)
@@ -149,6 +151,35 @@ export class AttemptStore {
    */
   async put(attempt: DrillAttempt): Promise<void> {
     await this.table.put(attempt.id, attempt)
+    this.notify()
+  }
+
+  /**
+   * Remove one attempt record durably.
+   * @param attemptId - attempt identity.
+   * @returns whether the record existed.
+   */
+  async delete(attemptId: string): Promise<boolean> {
+    const deleted = await this.table.delete(attemptId)
+    if (deleted) this.notify()
+    return deleted
+  }
+
+  /**
+   * Observe every write that went through this store.
+   *
+   * Attempts are only written through this store, so notifying here keeps
+   * concurrent views in step without re-reading the whole table themselves.
+   * @param listener - called after one write was made durable.
+   * @returns the unsubscribe function.
+   */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener()
   }
 
   /**

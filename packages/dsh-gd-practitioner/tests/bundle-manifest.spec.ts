@@ -79,9 +79,11 @@ describe('bundle manifest', () => {
 
 describe('view styling', () => {
   const VIEW_CSS = 'src/client/ScenarioDrillView.module.css'
+  const TREE_CSS = 'src/client/tree/ScenarioTree.module.css'
+  const DIALOG_CSS = 'src/client/tree/ConfirmDialog.module.css'
   const DRILL_CSS = 'src/client/drill/DrillWorkspace.module.css'
   const REVIEW_CSS = 'src/client/review/AttemptReview.module.css'
-  const STYLESHEETS = [VIEW_CSS, DRILL_CSS, REVIEW_CSS]
+  const STYLESHEETS = [VIEW_CSS, TREE_CSS, DIALOG_CSS, DRILL_CSS, REVIEW_CSS]
 
   it('derives every style from host design tokens and carries no literal color', async () => {
     for (const relative of STYLESHEETS) {
@@ -101,11 +103,16 @@ describe('view styling', () => {
 
   it('fills the view, scrolls inside the drill pane, and keeps both docks centred', async () => {
     const viewCss = await readFile(join(packageRoot, VIEW_CSS), 'utf8')
+    const treeCss = await readFile(join(packageRoot, TREE_CSS), 'utf8')
     const drillCss = await readFile(join(packageRoot, DRILL_CSS), 'utf8')
 
     expect(viewCss).toMatch(/\.workspace\s*\{[^}]*height:\s*100%/u)
     expect(viewCss).toMatch(/\.workspace\s*\{[^}]*min-height:\s*0/u)
-    expect(viewCss).toMatch(/\.tree\s*\{[^}]*overflow-y:\s*auto/u)
+    expect(treeCss).toMatch(/\.tree\s*\{[^}]*overflow-y:\s*auto/u)
+    // The deletion dialog is borderless and lifts off the page with the panel elevation.
+    const dialogCss = await readFile(join(packageRoot, DIALOG_CSS), 'utf8')
+    expect(dialogCss).toMatch(/\.dialog\s*\{[^}]*border:\s*0/u)
+    expect(dialogCss).toMatch(/\.dialog\s*\{[^}]*box-shadow:\s*var\(--dsw-elevation-panel\)/u)
     expect(drillCss).toMatch(/\.pane\s*\{[^}]*overflow-y:\s*auto/u)
     // Equal side columns are what keep the primary button and the timer centred.
     expect(drillCss).toMatch(/\.dock\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto minmax\(0, 1fr\)/u)
